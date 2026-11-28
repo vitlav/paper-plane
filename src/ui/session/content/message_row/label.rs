@@ -169,6 +169,31 @@ mod imp {
                     glib::Propagation::Proceed
                 }
             });
+
+            // The text can be selected with a mouse, as on the desktop, but
+            // a finger drag scrolls the history: a selectable label claims
+            // the touch sequence on press. So whether the label is
+            // selectable is decided on each press, before the label sees it.
+            let controller = gtk::EventControllerLegacy::new();
+            controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = self.obj().downgrade();
+            controller.connect_event(move |_, event| {
+                let Some(obj) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                let touch = match event.event_type() {
+                    gdk::EventType::TouchBegin => true,
+                    gdk::EventType::ButtonPress => event
+                        .device()
+                        .is_some_and(|device| device.source() == gdk::InputSource::Touchscreen),
+                    _ => return glib::Propagation::Proceed,
+                };
+                obj.imp()
+                    .label
+                    .set_selectable(super::text_selectable(touch, obj.is_selecting()));
+                glib::Propagation::Proceed
+            });
+            self.obj().add_controller(controller);
         }
 
         fn dispose(&self) {
@@ -243,6 +268,13 @@ mod imp {
             self.obj().update_label();
         }
     }
+}
+
+/// Whether the text of a message label takes a press of a pointer: a mouse
+/// selects text, a finger scrolls (and the selection mode of the history
+/// takes taps, see `ChatHistory`).
+fn text_selectable(touch: bool, selecting: bool) -> bool {
+    !touch && !selecting
 }
 
 glib::wrapper! {
@@ -676,12 +708,15 @@ mod tests {
 pub(crate) fn gtk_check() {
     text_view_gtk_check();
 
-    eprintln!("message labels are not selectable");
+    eprintln!("message labels are selectable with a mouse, not with a finger");
 
     let label: MessageLabel = glib::Object::new();
     // A selectable label claims the touch sequence on press, so scrolling the
-    // history on a touch screen would select text instead.
-    assert!(!label.imp().label.is_selectable());
+    // history on a touch screen would select text instead; a mouse selects.
+    assert!(label.imp().label.is_selectable());
+    assert!(text_selectable(false, false));
+    assert!(!text_selectable(true, false));
+    assert!(!text_selectable(false, true));
 
     eprintln!("message label text selection");
 
