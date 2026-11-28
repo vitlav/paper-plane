@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::cell::RefCell;
 
 use glib::prelude::Cast;
@@ -19,6 +20,8 @@ mod imp {
         pub(super) client: glib::WeakRef<model::Client>,
         #[property(get)]
         pub(super) state: RefCell<Option<glib::Object>>,
+        /// Whether the client was already asked to log out (remove-if-auth).
+        pub(super) logging_out: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -70,8 +73,10 @@ impl ClientStateAuth {
     pub(crate) fn handle_update(&self, update: tdlib::types::UpdateAuthorizationState) {
         use tdlib::enums::AuthorizationState::*;
 
+        // A restored session that needs to log in again is removed, see
+        // ClientManager; log it out once, not on every state that follows.
         let client = self.client_();
-        if client.remove_if_auth() {
+        if client.remove_if_auth() && !self.imp().logging_out.replace(true) {
             utils::spawn(async move {
                 _ = client.log_out().await;
             });
