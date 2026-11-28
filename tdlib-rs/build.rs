@@ -347,10 +347,32 @@ fn main() -> std::io::Result<()> {
     println!("cargo:warning=tdlib-rs: generating API from {tl_file}");
     let definitions = load_tl(&tl_file)?;
 
+    let mut generated = Vec::new();
+    generate_rust_code(&mut generated, &definitions, cfg!(feature = "bots-only-api"))?;
+    let generated = String::from_utf8(generated)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    // TEMPORARY, to be replaced by the common fix of the generator
+    // (tdlib-rs-gen does not follow lowercase bare types when it looks for
+    // recursive types): in the TDLib 1.8.69 schema RichText refers to itself
+    // through InlineButton, so box the variant that closes the cycle. Keyed
+    // on the schema file, so that a forced TDLIB_RS_TL_FILE (the fake
+    // libtdjson of the end-to-end tests) gets the same types.
+    let generated = if tl_file.ends_with("api_1.8.69.tl") {
+        let recursive_variant = "Button(crate::types::RichTextButton)";
+        if generated.matches(recursive_variant).count() != 1 {
+            return Err(std::io::Error::other(
+                "expected one recursive RichTextButton variant in TDLib 1.8.69 bindings",
+            ));
+        }
+        generated.replace(
+            recursive_variant,
+            "Button(Box<crate::types::RichTextButton>)",
+        )
+    } else {
+        generated
+    };
     let mut file = BufWriter::new(File::create(Path::new(&out_dir).join("generated.rs"))?);
-
-    generate_rust_code(&mut file, &definitions, cfg!(feature = "bots-only-api"))?;
-
+    file.write_all(generated.as_bytes())?;
     file.flush()?;
 
     Ok(())
