@@ -79,7 +79,12 @@ impl Command {
     /// audio settings belong to the pipeline, not to the source, and a load
     /// does not set them again.
     fn outlives_source(&self) -> bool {
-        matches!(self, Self::Audio { .. })
+        match self {
+            Self::Audio { .. } => true,
+            #[cfg(test)]
+            Self::Stall(_) => true,
+            _ => false,
+        }
     }
 }
 
@@ -741,6 +746,12 @@ pub(super) mod tests {
             compacted(vec![Command::Play, Command::Seek(1), Command::Pause]),
             ["play", "seek 1", "pause"]
         );
+        // A stalled pipeline is not skipped either.
+        let (_release, stalled) = mpsc::channel();
+        assert_eq!(
+            compacted(vec![Command::Stall(stalled), load(1), load(2)]),
+            ["stall", "load 2"]
+        );
     }
 
     /// Runs the main context until `condition` holds, for at most 10 s.
@@ -851,37 +862,25 @@ pub(super) mod tests {
         assert_eq!(stream.error(), None);
 
         // While the pipeline is stuck, nothing waits for it: the calls
-        // return right away and the main context keeps running. Once it
-        // recovers, only the last load is applied.
+        // return (if they waited, the test would hang, as the pipeline is
+        // only released below) and the main context keeps running. Once it
+        // recovers, only the last load is applied. Nothing here depends on
+        // how fast the machine is: the stall is never dropped from the queue.
         let (release, stalled) = mpsc::channel();
         assert!(stream.imp().send(Command::Stall(stalled)));
-        let started = Instant::now();
         stream.play();
         stream.pause();
         stream.unload();
         stream.load(wav.to_str().unwrap());
         stream.unload();
         stream.load(wav.to_str().unwrap());
-        assert!(
-            started.elapsed() < Duration::from_millis(100),
-            "the calls waited for the pipeline: {:?}",
-            started.elapsed()
-        );
-        let ticks = Rc::new(Cell::new(0));
-        let timer = glib::timeout_add_local(
-            Duration::from_millis(10),
-            glib::clone!(
-                #[strong]
-                ticks,
-                move || {
-                    ticks.set(ticks.get() + 1);
-                    glib::ControlFlow::Continue
-                }
-            ),
-        );
-        iterate_for(Duration::from_millis(300));
-        timer.remove();
-        assert!(ticks.get() >= 10, "the main context stalled");
+        let idled = Rc::new(Cell::new(false));
+        glib::idle_add_local_once(glib::clone!(
+            #[strong]
+            idled,
+            move || idled.set(true)
+        ));
+        assert!(iterate_until(|| idled.get()), "the main context stalled");
         assert!(!stream.is_prepared());
         drop(release);
         assert!(
