@@ -91,9 +91,14 @@ gnome.post_install(
 )
 
 # Checks of the packaging files (doap, Flatpak manifest, CI, dependency
-# minimums)
+# minimums). They check the repository, not the build, so they are not run
+# by default (a distribution tarball may lack .github, for instance):
+#   meson test --setup packaging --suite packaging
 test(
   'check-packaging',
   find_program('python3'),
   args: [meson.project_source_root() / 'build-aux' / 'check-packaging.py', meson.project_source_root()],
+  suite: 'packaging',
 )
+add_test_setup('default', exclude_suites: ['packaging'], is_default: true)
+add_test_setup('packaging')

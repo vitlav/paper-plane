@@ -583,8 +583,7 @@ def run(cmd, **kwargs):
 
 
 def pack_failure(build, check):
-    run(["meson", "test", "-C", build, "check-packaging"])
-    log = (pathlib.Path(build) / "meson-logs/testlog.txt").read_text(errors="replace")
+    log = run([sys.executable, "build-aux/check-packaging.py", str(ROOT)]).stdout
     if f"ok {check}" in log:
         return False, log
     if f"FAIL {check}" in log:

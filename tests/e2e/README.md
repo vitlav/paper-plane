@@ -42,6 +42,7 @@ GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none PAPER_P
   dbus-run-session -- xvfb-run -a meson test -C _build --print-errorlogs --num-processes 1
 ```
 
+The packaging checks run with `meson test -C _build --setup packaging --suite packaging`.
 The mutation check (`tests/mutations.py`) and the coverage map
 (`tests/COVERAGE.md`, `tests/check_coverage.py`) run on the same build
 directory.

@@ -28,7 +28,7 @@ Test kinds:
 - `e2e:<name>`: an end-to-end test of `tests/e2e/run.py` (`ok   <name>`).
 - `fake:<name>`: a unit test of the fake TDLib (`tests/e2e/fake-tdjson`).
 - `pack:<check>`: a check of `build-aux/check-packaging.py` (the Meson test
-  `check-packaging`): the doap file, the Flatpak manifest, the CI image, the
+  `check-packaging`, not run by default: `meson test --setup packaging --suite packaging`): the doap file, the Flatpak manifest, the CI image, the
   dependency minimums, leftovers of removed code.
 - `removed:<pattern>`: not in the merged code any more (`git grep` finds nothing).
 
