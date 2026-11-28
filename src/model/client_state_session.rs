@@ -163,7 +163,9 @@ impl ClientStateSession {
     fn chat_of_update(&self, id: ChatId, update: &tdlib::enums::Update) -> Option<model::Chat> {
         let chat = self.try_chat(id);
         if chat.is_none() {
-            log::warn!("Dropping an update for the unknown chat {id}: {update:?}");
+            // Only the kind of the update: its contents can be the text of a
+            // message, which has no place in the log.
+            log::warn!("Dropping an {} for the unknown chat {id}", update_kind(update));
         }
         chat
     }
@@ -672,6 +674,14 @@ impl ClientStateSession {
     }
 }
 
+/// The name of the kind of an update, like "updateNewMessage", without its
+/// contents.
+fn update_kind(update: &tdlib::enums::Update) -> String {
+    let debug = format!("{update:?}");
+    let name = debug.split(['(', ' ', '{']).next().unwrap_or_default();
+    format!("update{name}")
+}
+
 #[cfg(test)]
 mod tests {
     use tdlib::enums;
@@ -754,6 +764,15 @@ mod tests {
                 model::MessageForwardOrigin::HiddenUser { .. }
             ));
         });
+    }
+
+    #[test]
+    fn dropped_updates_are_logged_without_their_contents() {
+        let update = enums::Update::ChatTitle(types::UpdateChatTitle {
+            chat_id: UNKNOWN,
+            title: "a private title".to_owned(),
+        });
+        assert_eq!(update_kind(&update), "updateChatTitle");
     }
 
     /// The id of a user that no `updateUser` introduced.
