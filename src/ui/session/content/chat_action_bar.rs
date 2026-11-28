@@ -22,6 +22,15 @@ use crate::utils;
 
 const PHOTO_MIME_TYPES: &[&str] = &["image/png", "image/jpeg"];
 
+/// The file extension of a photo pasted from the clipboard, by its mime type.
+fn clipboard_image_extension(mime: &str) -> Option<&'static str> {
+    match mime {
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum ChatActionBarState {
     #[default]
@@ -758,11 +767,8 @@ impl ChatActionBar {
             .read_future(PHOTO_MIME_TYPES, glib::Priority::DEFAULT)
             .await
         {
-            let extension = match mime.as_str() {
-                "image/png" => "png",
-                "image/jpg" => "jpg",
-                _ => unreachable!(),
-            };
+            let extension = clipboard_image_extension(&mime)
+                .ok_or_else(|| anyhow!("Unsupported clipboard image mime type: {mime}"))?;
 
             let temp_dir = utils::temp_dir()
                 .ok_or_else(|| anyhow!("The temporary directory doesn't exist"))?;
@@ -1028,4 +1034,20 @@ pub(crate) fn gtk_check() {
             Some(gettext("Unmute").as_str())
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_pasted_photo_type_has_an_extension() {
+        // The clipboard is read for PHOTO_MIME_TYPES, so each of them has to
+        // be handled: a JPEG used to hit unreachable!() ("image/jpg").
+        for mime in PHOTO_MIME_TYPES {
+            assert!(clipboard_image_extension(mime).is_some(), "{mime}");
+        }
+        assert_eq!(clipboard_image_extension("image/jpeg"), Some("jpg"));
+        assert_eq!(clipboard_image_extension("image/gif"), None);
+    }
 }
