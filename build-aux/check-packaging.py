@@ -98,8 +98,8 @@ def _():
     if "tdlib" not in names:
         return f"no tdlib module in {names}"
     app = manifest()["modules"][-1]
-    if any("tdlib-backend" in arg for arg in app.get("config-opts", [])):
-        return "the removed tdlib-backend option is still passed"
+    if "-Dtdlib-backend=pkg-config" not in app.get("config-opts", []):
+        return "the app is not built with -Dtdlib-backend=pkg-config"
 
 
 @check("CI builds with the image of the Flatpak runtime")

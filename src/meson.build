@@ -34,6 +34,17 @@ else
   message('Building in debug mode')
 endif
 
+# Select how TDLib is located at build time.
+# - "pkg-config" (default): locates a system-installed TDLib via pkg-config
+#   (offline; distributions, and the Flatpak, which builds its own TDLib).
+# - "download-tdlib": fetches a prebuilt TDLib binary from GitHub (needs network).
+if get_option('tdlib-backend') == 'pkg-config'
+  tdlib_features = [ '--no-default-features', '--features', 'pkg-config' ]
+else
+  tdlib_features = [ '--features', 'download-tdlib' ]
+endif
+cargo_options += tdlib_features
+
 cargo_env = [ 'CARGO_HOME=' + meson.project_build_root() / 'cargo-home' ]
 
 custom_target(
@@ -66,6 +77,7 @@ test (
     'clippy',
     '--manifest-path=@0@'.format(manifest_path),
     '--target-dir=@0@'.format(cargo_target_dir),
+    tdlib_features,
     '--',
     '-D',
     'warnings',
@@ -106,6 +118,7 @@ test(
     'test',
     '--manifest-path=@0@'.format(manifest_path),
     '--target-dir=@0@'.format(meson.project_build_root() / 'src'),
+    tdlib_features,
     '--',
     '--test-threads=1',
     '--nocapture',

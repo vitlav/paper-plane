@@ -104,6 +104,7 @@
             "run-tests": false,
             "config-opts": [
                 "-Dprofile=development",
+                "-Dtdlib-backend=pkg-config",
                 "--libdir=lib"
             ],
             "sources": [
