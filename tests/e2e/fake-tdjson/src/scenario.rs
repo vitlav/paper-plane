@@ -232,6 +232,8 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         is_translatable: false,
         is_marked_as_unread: false,
         view_as_topics: false,
+        #[cfg(tdlib_1_8_69)]
+        has_welcome_messages: false,
         has_scheduled_messages: false,
         can_be_deleted_only_for_self: true,
         can_be_deleted_for_all_users: true,
@@ -279,6 +281,8 @@ pub fn text_message(
     types::Message {
         id,
         sender_id: enums::MessageSender::User(types::MessageSenderUser { user_id: sender_id }),
+        #[cfg(tdlib_1_8_69)]
+        receiver_id: None,
         chat_id,
         sending_state,
         scheduling_state: None,
@@ -289,7 +293,10 @@ pub fn text_message(
         has_timestamped_media: false,
         is_channel_post: false,
         is_paid_star_suggested_post: false,
+        #[cfg(not(tdlib_1_8_69))]
         is_paid_ton_suggested_post: false,
+        #[cfg(tdlib_1_8_69)]
+        is_paid_gram_suggested_post: false,
         contains_unread_mention: false,
         contains_unread_poll_votes: false,
         date,
@@ -324,6 +331,8 @@ pub fn text_message(
             link_preview: None,
             link_preview_options: None,
         }),
+        #[cfg(tdlib_1_8_69)]
+        ephemeral_content: None,
         reply_markup: None,
     }
 }
@@ -371,6 +380,8 @@ pub fn message_properties(
         can_report_reactions: false,
         can_report_supergroup_spam: false,
         can_set_fact_check: false,
+        #[cfg(tdlib_1_8_69)]
+        custom_emoji_ids: vec![],
         has_protected_content_by_current_user: false,
         has_protected_content_by_other_user: false,
         need_show_statistics: false,

@@ -260,6 +260,8 @@ fn add_chat_of_type(
         is_translatable: false,
         is_marked_as_unread: false,
         view_as_topics: false,
+        #[cfg(tdlib_1_8_69)]
+        has_welcome_messages: false,
         has_scheduled_messages: false,
         can_be_deleted_only_for_self: true,
         can_be_deleted_for_all_users: false,
@@ -368,6 +370,8 @@ pub(crate) fn message(
     types::Message {
         id,
         sender_id: enums::MessageSender::User(types::MessageSenderUser { user_id: ME }),
+        #[cfg(tdlib_1_8_69)]
+        receiver_id: None,
         chat_id,
         sending_state: None,
         scheduling_state: None,
@@ -378,7 +382,10 @@ pub(crate) fn message(
         has_timestamped_media: false,
         is_channel_post: false,
         is_paid_star_suggested_post: false,
+        #[cfg(not(tdlib_1_8_69))]
         is_paid_ton_suggested_post: false,
+        #[cfg(tdlib_1_8_69)]
+        is_paid_gram_suggested_post: false,
         contains_unread_mention: false,
         contains_unread_poll_votes: false,
         date,
@@ -406,6 +413,8 @@ pub(crate) fn message(
         restriction_info: None,
         summary_language_code: String::new(),
         content,
+        #[cfg(tdlib_1_8_69)]
+        ephemeral_content: None,
         reply_markup: None,
     }
 }

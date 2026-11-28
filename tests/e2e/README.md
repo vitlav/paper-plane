@@ -23,7 +23,8 @@ Running it against a Devel build installed into a prefix:
 ```sh
 meson setup _build -Dprofile=development -Dprefix=$PWD/_inst && meson install -C _build
 glib-compile-schemas _inst/share/glib-2.0/schemas
-(cd tests/e2e/fake-tdjson && cargo build)
+# the fake is built with the schema of the TDLib the app is built against
+(cd tests/e2e/fake-tdjson && TDLIB_RS_TL_FILE=tl/api_$(pkg-config --modversion tdjson).tl cargo build)
 GDK_BACKEND=x11 GSK_RENDERER=cairo dbus-run-session -- \
   xvfb-run -a -s "-screen 0 1280x800x24" python3 tests/e2e/run.py \
   --app _inst/bin/paper-plane \

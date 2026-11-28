@@ -1007,14 +1007,26 @@ TESTS = [
 ]
 
 
+def linked_tdlib_version(app):
+    """The version in the libtdjson.so.<version> the binary needs, if found."""
+    try:
+        dynamic = subprocess.run(["readelf", "-d", app], capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    match = re.search(r"\[libtdjson\.so\.([0-9.]+)\]", dynamic)
+    return match.group(1) if match else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", required=True, help="the Devel paper-plane binary")
     parser.add_argument("--fake-lib", required=True, help="the fake libtdjson.so")
-    parser.add_argument("--tdlib-version", default="1.8.65", help="the TDLib the app links")
+    parser.add_argument("--tdlib-version", help="the TDLib the app links (default: from the binary, else 1.8.65)")
     parser.add_argument("--artifacts", help="keep profiles, logs and screenshots here")
     parser.add_argument("-k", help="only run tests whose name contains this")
     args = parser.parse_args()
+    if not args.tdlib_version:
+        args.tdlib_version = linked_tdlib_version(args.app) or "1.8.65"
 
     failed = []
     for name, scenario, test in TESTS:
