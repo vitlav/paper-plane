@@ -55,6 +55,7 @@ src/ui/components/icon_map_marker.rs
 src/ui/components/map.blp
 src/ui/components/map.rs
 src/ui/components/map_marker.rs
+src/ui/components/map_window.blp
 src/ui/components/message_entry.blp
 src/ui/components/message_entry.rs
 src/ui/components/mod.rs
@@ -75,6 +76,7 @@ src/ui/login/phone_number.rs
 src/ui/login/registration.blp
 src/ui/login/registration.rs
 src/ui/mod.rs
+src/ui/session/audio_player_bar.rs
 src/ui/session/contacts_window/mod.rs
 src/ui/session/contacts_window/mod.ui
 src/ui/session/contacts_window/row.blp
@@ -92,6 +94,7 @@ src/ui/session/content/chat_picker_dialog.blp
 src/ui/session/content/chat_picker_dialog.rs
 src/ui/session/content/event_row.blp
 src/ui/session/content/event_row.rs
+src/ui/session/content/media_viewer.blp
 src/ui/session/content/message_menu.blp
 src/ui/session/content/message_row/base.blp
 src/ui/session/content/message_row/base.rs
@@ -116,6 +119,7 @@ src/ui/session/content/message_row/mod.blp
 src/ui/session/content/message_row/mod.rs
 src/ui/session/content/message_row/photo.blp
 src/ui/session/content/message_row/photo.rs
+src/ui/session/content/message_row/quick_reactions.rs
 src/ui/session/content/message_row/reply.blp
 src/ui/session/content/message_row/reply.rs
 src/ui/session/content/message_row/sticker.blp
@@ -138,6 +142,8 @@ src/ui/session/row.blp
 src/ui/session/row.rs
 src/ui/session/sidebar/avatar.blp
 src/ui/session/sidebar/avatar.rs
+src/ui/session/sidebar/chat_folder/row.rs
+src/ui/session/sidebar/chat_folder/row_menu.blp
 src/ui/session/sidebar/mini_thumbnail.rs
 src/ui/session/sidebar/mod.rs
 src/ui/session/sidebar/mod.ui

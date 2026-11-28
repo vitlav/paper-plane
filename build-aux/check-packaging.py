@@ -179,4 +179,19 @@ def _():
         return ", ".join(leftovers)
 
 
+@check("every file with translatable strings is in po/POTFILES.in")
+def _():
+    listed = set((ROOT / "po/POTFILES.in").read_text().split())
+    marks = re.compile(r'\bgettext!?\(|\bC_\(|\b_\("|translatable="yes"')
+    missing = [
+        str(path.relative_to(ROOT))
+        for path in sorted((ROOT / "src").rglob("*"))
+        if path.suffix in (".rs", ".blp", ".ui")
+        and str(path.relative_to(ROOT)) not in listed
+        and marks.search(path.read_text())
+    ]
+    if missing:
+        return ", ".join(missing)
+
+
 sys.exit(1 if failures else 0)
