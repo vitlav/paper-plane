@@ -165,7 +165,10 @@ impl ClientStateSession {
         if chat.is_none() {
             // Only the kind of the update: its contents can be the text of a
             // message, which has no place in the log.
-            log::warn!("Dropping an {} for the unknown chat {id}", update_kind(update));
+            log::warn!(
+                "Dropping an {} for the unknown chat {id}",
+                update_kind(update)
+            );
         }
         chat
     }
@@ -285,7 +288,11 @@ impl ClientStateSession {
 
         result.map(|data| {
             let tdlib::enums::Users::Users(users) = data;
-            users.user_ids.into_iter().map(|id| self.user_or_fetch(id)).collect()
+            users
+                .user_ids
+                .into_iter()
+                .map(|id| self.user_or_fetch(id))
+                .collect()
         })
     }
 
@@ -780,11 +787,14 @@ mod tests {
             let chat = add_chat(&session, ME);
 
             let mut td_message = message(ME, 1, DAY, 0, text("hello"));
-            td_message.sender_id =
-                enums::MessageSender::User(types::MessageSenderUser { user_id: UNKNOWN_USER });
+            td_message.sender_id = enums::MessageSender::User(types::MessageSenderUser {
+                user_id: UNKNOWN_USER,
+            });
             let built = model::Message::new(&chat, td_message);
 
-            assert!(matches!(built.sender(), model::MessageSender::User(u) if u.id() == UNKNOWN_USER));
+            assert!(
+                matches!(built.sender(), model::MessageSender::User(u) if u.id() == UNKNOWN_USER)
+            );
             assert!(session.try_user(UNKNOWN_USER).is_some());
 
             // A status of a user that is not known is dropped, and a private

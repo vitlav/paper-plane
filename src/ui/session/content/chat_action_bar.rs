@@ -706,19 +706,17 @@ impl PendingDraft {
                 ),
                 None => None,
             };
-            let draft_message = text.map(|text| {
-                tdlib::types::DraftMessage {
-                    reply_to,
-                    date: glib::DateTime::now_local().unwrap().to_unix() as i32,
-                    content: tdlib::enums::DraftMessageContent::Text(
-                        tdlib::types::DraftMessageContentText {
-                            text,
-                            link_preview_options: None,
-                        },
-                    ),
-                    effect_id: 0,
-                    suggested_post_info: None,
-                }
+            let draft_message = text.map(|text| tdlib::types::DraftMessage {
+                reply_to,
+                date: glib::DateTime::now_local().unwrap().to_unix() as i32,
+                content: tdlib::enums::DraftMessageContent::Text(
+                    tdlib::types::DraftMessageContentText {
+                        text,
+                        link_preview_options: None,
+                    },
+                ),
+                effect_id: 0,
+                suggested_post_info: None,
             });
 
             // Save draft message
@@ -733,7 +731,6 @@ impl PendingDraft {
 }
 
 impl ChatActionBar {
-
     fn load_draft_message(&self, message: model::BoxedDraftMessage) {
         let imp = self.imp();
 

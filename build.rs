@@ -33,8 +33,12 @@ fn tdlib_version_cfg() {
         None
     };
 
-    let version: Option<Vec<u32>> =
-        version.map(|version| version.split('.').filter_map(|part| part.parse().ok()).collect());
+    let version: Option<Vec<u32>> = version.map(|version| {
+        version
+            .split('.')
+            .filter_map(|part| part.parse().ok())
+            .collect()
+    });
     if version.is_some_and(|version| version >= vec![1, 8, 69]) {
         println!("cargo::rustc-cfg=tdlib_1_8_69");
     }

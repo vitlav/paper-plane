@@ -731,11 +731,17 @@ pub(super) mod tests {
             compacted(vec![
                 load(1),
                 Command::Play,
-                Command::Audio { muted: true, volume: 0.0 },
+                Command::Audio {
+                    muted: true,
+                    volume: 0.0
+                },
                 load(2),
                 Command::Seek(5),
                 Command::Unload { generation: 3 },
-                Command::Audio { muted: false, volume: 0.5 },
+                Command::Audio {
+                    muted: false,
+                    volume: 0.5
+                },
                 load(4),
                 Command::Play,
             ]),
