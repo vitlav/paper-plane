@@ -206,7 +206,11 @@ impl SendMediaWindow {
                 caption,
             })
         } else {
-            let paintable = imp.picture.paintable().unwrap();
+            // The photo is decoded off the main thread and may not be shown
+            // yet: TDLib then finds out the size itself (0 = unknown).
+            let (width, height) = imp.picture.paintable().map_or((0, 0), |paintable| {
+                (paintable.intrinsic_width(), paintable.intrinsic_height())
+            });
 
             InputMessageContent::InputMessagePhoto(InputMessagePhoto {
                 photo: tdlib::types::InputPhoto {
@@ -214,8 +218,8 @@ impl SendMediaWindow {
                     thumbnail: None,
                     video: None,
                     added_sticker_file_ids: vec![],
-                    width: paintable.intrinsic_width(),
-                    height: paintable.intrinsic_height(),
+                    width,
+                    height,
                 },
                 caption,
                 show_caption_above_media: false,
