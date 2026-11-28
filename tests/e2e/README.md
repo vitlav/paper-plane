@@ -5,12 +5,9 @@ D-Bus session), with TDLib replaced by a scripted fake, and driven through
 automation actions over D-Bus. The tests check both what the UI shows and what
 the application asked "TDLib" for.
 
-```sh
-nix build .#checks.x86_64-linux.e2e    # or: nix flake check
-```
-
-The result holds, per test, the profile, `app.log`, the request log of the
-fake (`requests.jsonl`) and the screenshots (`automation/*.png`).
+The artifacts directory (`--artifacts`) holds, per test, the profile,
+`app.log`, the request log of the fake (`requests.jsonl`) and the screenshots
+(`automation/*.png`).
 
 ## Pieces
 
@@ -21,7 +18,7 @@ fake (`requests.jsonl`) and the screenshots (`automation/*.png`).
 | `../../src/automation.rs` | GActions of the Devel profile: `auto-state`, `auto-list-chats`, `auto-open-chat`, `auto-send-text`, `auto-screenshot`, `auto-submit-phone`, `auto-submit-code`. |
 | `run.py` | Starts the app with the fake through `LD_LIBRARY_PATH`, drives it with `gdbus` and asserts. |
 
-Running it outside Nix, against a Devel build installed into a prefix:
+Running it against a Devel build installed into a prefix:
 
 ```sh
 meson setup _build -Dprofile=development -Dprefix=$PWD/_inst && meson install -C _build
@@ -34,6 +31,19 @@ GDK_BACKEND=x11 GSK_RENDERER=cairo dbus-run-session -- \
 ```
 
 `xvfb-run`'s default screen (8-bit) is not enough for GTK to draw; use 24-bit.
+
+The Meson tests (clippy, the unit tests and the GTK checks, which need a
+display) of the same build, failing instead of skipping the GTK checks when
+there is no display:
+
+```sh
+GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none PAPER_PLANE_REQUIRE_DISPLAY=1 \
+  dbus-run-session -- xvfb-run -a meson test -C _build --print-errorlogs --num-processes 1
+```
+
+The mutation check (`tests/mutations.py`) and the coverage map
+(`tests/COVERAGE.md`, `tests/check_coverage.py`) run on the same build
+directory.
 
 ## The current tests
 
@@ -54,7 +64,7 @@ Options that were considered:
 1. **Telegram's test data centers.** Real servers that accept synthetic
    accounts: phone numbers `99966XYYYY` (X = DC 1–3), the login code is the DC
    digit five times; the app supports them with `--test-dc`. Real protocol and
-   TDLib, but needs the network (not in the Nix sandbox), accounts are shared
+   TDLib, but needs the network (not in a build sandbox), accounts are shared
    and reset, and timing is not deterministic. Good for a manual or nightly
    smoke test, not for CI. The automation actions work against them too.
 2. **An open-source MTProto server** posing as Telegram:
@@ -67,7 +77,7 @@ Options that were considered:
    full server is also more than UI tests need.
 3. **A fake libtdjson** (chosen). The app only uses three C functions of
    TDLib's JSON interface, so a library with the same SONAME replaces it
-   through `LD_LIBRARY_PATH`. Deterministic, offline, runs in the Nix sandbox,
+   through `LD_LIBRARY_PATH`. Deterministic, offline, runs in a build sandbox,
    and failures can be injected per request. It does not test TDLib itself,
    and the fake has to grow with the requests the app makes (unknown requests
    are answered with an error and marked `"unsupported"` in the request log).

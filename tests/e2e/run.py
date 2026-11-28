@@ -72,7 +72,7 @@ class App:
                 "RUST_LOG": env.get("RUST_LOG", "info"),
             }
         )
-        # A Devel build installed into a prefix (not wrapped by Nix) finds
+        # A Devel build installed into a prefix finds
         # its compiled schema there.
         schemas = pathlib.Path(args.app).resolve().parent.parent / "share/glib-2.0/schemas"
         if (schemas / "gschemas.compiled").exists():

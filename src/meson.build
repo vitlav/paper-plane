@@ -83,7 +83,7 @@ test (
     'warnings',
   ],
   # PATH and LIBCLANG_PATH come from the environment (the build-options of
-  # the Flatpak manifest, or the Nix development shell).
+  # the Flatpak manifest, or the environment of the build).
   env: [
     'CARGO_HOME=@0@'.format(cargo_home),
   ],

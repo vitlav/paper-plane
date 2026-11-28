@@ -9,8 +9,9 @@ all tests green means the test does not really exercise the feature.
     python3 tests/mutations.py --build _build [--e2e --app PREFIX/bin/paper-plane
         --fake-lib PATH/libtdjson.so] [-k FILTER]
 
-Run it in the development shell (meson, cargo, and for --e2e: xvfb-run,
-dbus-run-session, gdbus). Every file is restored afterwards.
+Run it where the application builds (meson, cargo, and for --e2e: xvfb-run,
+dbus-run-session, gdbus), see tests/e2e/README.md. Every file is restored
+afterwards.
 """
 
 import argparse
