@@ -98,7 +98,7 @@ impl Application {
     /// Presents the main window, releasing the background hold if the app was
     /// running in the background.
     pub(crate) fn present_main_window(&self) {
-        self.imp().background_hold.take();
+        self.leave_background();
         log::debug!("Presenting main window");
 
         let window = self.main_window();
@@ -117,6 +117,11 @@ impl Application {
         if hold.is_none() {
             *hold = Some(self.hold());
         }
+    }
+
+    /// Releases the hold of [`Self::enter_background`], if any.
+    fn leave_background(&self) {
+        self.imp().background_hold.take();
     }
 
     fn setup_gactions(&self) {
@@ -276,7 +281,13 @@ pub(crate) fn gtk_check() {
     app.enter_background();
     assert!(app.imp().background_hold.borrow().is_some());
 
-    // Presenting the window releases the hold.
-    app.imp().background_hold.take();
+    // Presenting the window (present_main_window) releases the hold, once
+    // however often it is presented, and the background can be entered again.
+    app.leave_background();
     assert!(app.imp().background_hold.borrow().is_none());
+    app.leave_background();
+    assert!(app.imp().background_hold.borrow().is_none());
+    app.enter_background();
+    assert!(app.imp().background_hold.borrow().is_some());
+    app.leave_background();
 }
