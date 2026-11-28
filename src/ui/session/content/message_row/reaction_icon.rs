@@ -9,12 +9,14 @@ use gtk::glib;
 use gtk::prelude::*;
 
 use crate::model;
+use crate::types::ClientId;
 use crate::ui;
 use crate::utils;
 
 thread_local! {
-    /// The stickers of the custom emoji already fetched, by custom emoji id.
-    static CUSTOM_EMOJI: RefCell<HashMap<i64, tdlib::types::Sticker>> =
+    /// The stickers of the custom emoji already fetched, by TDLib client and
+    /// custom emoji id: the files of a sticker are known to one client only.
+    static CUSTOM_EMOJI: RefCell<HashMap<(ClientId, i64), tdlib::types::Sticker>> =
         RefCell::new(HashMap::new());
 }
 
@@ -76,7 +78,12 @@ fn custom_emoji(
     sticker.set_valign(gtk::Align::Center);
     frame.append(&sticker);
 
-    if let Some(cached) = CUSTOM_EMOJI.with(|cache| cache.borrow().get(&id).cloned()) {
+    let Some(client_id) = session.client().map(|client| client.id()) else {
+        return frame.upcast();
+    };
+    if let Some(cached) =
+        CUSTOM_EMOJI.with(|cache| cache.borrow().get(&(client_id, id)).cloned())
+    {
         show_sticker(&sticker, cached, session);
         return frame.upcast();
     }
@@ -85,16 +92,15 @@ fn custom_emoji(
         #[weak]
         sticker,
         async move {
-            let Some(client_id) = session.client().map(|client| client.id()) else {
-                return;
-            };
             match tdlib::functions::get_custom_emoji_stickers(vec![id], client_id).await {
                 Ok(tdlib::enums::Stickers::Stickers(data)) => {
                     let Some(found) = data.stickers.into_iter().next() else {
                         log::debug!("Custom emoji {id} not found");
                         return;
                     };
-                    CUSTOM_EMOJI.with(|cache| cache.borrow_mut().insert(id, found.clone()));
+                    CUSTOM_EMOJI.with(|cache| {
+                        cache.borrow_mut().insert((client_id, id), found.clone())
+                    });
                     show_sticker(&sticker, found, session);
                 }
                 Err(e) => log::debug!("Error getting custom emoji {id}: {e:?}"),
@@ -142,31 +148,43 @@ pub(crate) fn gtk_check() {
         assert_eq!(custom.width_request(), 20);
         assert!(custom.first_child().is_none());
 
-        // A known custom emoji is shown at once, from the cache.
+        // A known custom emoji is shown at once, from the cache of the
+        // client of the session (the test sessions have client 0).
         let session = session();
         let mut sticker_file = file(137);
         sticker_file.local.is_downloading_completed = false;
-        CUSTOM_EMOJI.with(|cache| {
-            cache.borrow_mut().insert(
-                137,
-                tdlib::types::Sticker {
-                    id: 137,
-                    set_id: 0,
-                    width: 100,
-                    height: 100,
-                    emoji: "🙂".to_owned(),
-                    format: tdlib::enums::StickerFormat::Webp,
-                    full_type: tdlib::enums::StickerFullType::CustomEmoji(
-                        tdlib::types::StickerFullTypeCustomEmoji {
-                            custom_emoji_id: 137,
-                            needs_repainting: false,
-                        },
-                    ),
-                    thumbnail: None,
-                    sticker: sticker_file,
-                },
-            )
-        });
+        let cached = |client_id: ClientId| {
+            CUSTOM_EMOJI.with(|cache| cache.borrow_mut().clear());
+            CUSTOM_EMOJI.with(|cache| {
+                cache.borrow_mut().insert(
+                    (client_id, 137),
+                    tdlib::types::Sticker {
+                        id: 137,
+                        set_id: 0,
+                        width: 100,
+                        height: 100,
+                        emoji: "🙂".to_owned(),
+                        format: tdlib::enums::StickerFormat::Webp,
+                        full_type: tdlib::enums::StickerFullType::CustomEmoji(
+                            tdlib::types::StickerFullTypeCustomEmoji {
+                                custom_emoji_id: 137,
+                                needs_repainting: false,
+                            },
+                        ),
+                        thumbnail: None,
+                        sticker: sticker_file.clone(),
+                    },
+                )
+            });
+        };
+
+        // The sticker of another account is not used: its file is unknown here.
+        cached(1);
+        let custom = new(&model::reaction_type_from_key("[ce137]"), Some(session.clone()), 32);
+        let sticker = custom.first_child().and_downcast::<ui::Sticker>().unwrap();
+        assert_eq!(sticker.tooltip_text(), None);
+
+        cached(0);
         let custom = new(&model::reaction_type_from_key("[ce137]"), Some(session), 32);
         let sticker = custom
             .first_child()
