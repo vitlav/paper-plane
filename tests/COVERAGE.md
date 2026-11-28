@@ -37,7 +37,7 @@ Test kinds:
 | `91b84d0e` | Replies chat (#467) | `gtk:chat names and senders in the Replies chat`, `unit:ui::components::avatar::tests::appearance_of_special_chats`, `gtk:message rows: live locations, albums, Replies avatars, Copy Text`, `unit:model::chat::tests::replies_chat_on_both_data_centers`, `gtk:mute bar of the Replies chat`, `gtk:sender labels in the Replies chat`, `gtk:bubble senders in the Replies chat` |
 | `afc9555f` `6c79d201` `9c1153d0` | Secret chat style (#625) | `gtk:secret chat style in the chat list`, `gtk:secret chat style in the chat history` |
 | `d61f344a` | doap syntax (#572) | `pack:doap is well formed` |
-| `d7cfd284` | Old GL renderer in the Flatpak (#631) | `pack:flatpak uses the old GL renderer` |
+| `d7cfd284` | Old GL renderer in the Flatpak (#631), not forced any more in next | `pack:flatpak lets GTK choose the renderer` |
 | `6f2be144` | Dependency updates (#644) | `pack:meson requires the library versions the Rust bindings use`, `meson:clippy` |
 | `1e1e3ad7` `eabdee5b` | tdlib-rs and TDLib 1.8.61 | `fake:tests::every_object_parses_as_tdlib_types`, `e2e:chat-list-open-and-send`, `e2e:replies-photos-and-files-are-sent` |
 | `aef472b4` | Flatpak builder image in CI | `pack:CI builds with the image of the Flatpak runtime` |

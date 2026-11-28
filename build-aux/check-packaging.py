@@ -69,10 +69,11 @@ def _():
         return data["sdk"]
 
 
-@check("flatpak uses the old GL renderer")
+@check("flatpak lets GTK choose the renderer")
 def _():
-    if "--env=GSK_RENDERER=gl" not in manifest().get("finish-args", []):
-        return "GSK_RENDERER=gl is not in finish-args"
+    forced = [arg for arg in manifest().get("finish-args", []) if arg.startswith("--env=GSK_RENDERER=")]
+    if forced:
+        return f"finish-args force {forced}"
 
 
 @check("flatpak uses the GTK of the runtime")

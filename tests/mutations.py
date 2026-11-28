@@ -119,8 +119,9 @@ MUTATIONS = [
     # Packaging
     ("d61f344a", "doap syntax", "PaperPlane.doap",
      "</Project>", "", "pack:doap is well formed"),
-    ("d7cfd284", "old GL renderer in the Flatpak", "build-aux/app.drey.PaperPlane.Devel.json",
-     '"--env=GSK_RENDERER=gl",', '', "pack:flatpak uses the old GL renderer"),
+    ("d7cfd284", "no forced GL renderer in the Flatpak", "build-aux/app.drey.PaperPlane.Devel.json",
+     '"--env=G_MESSAGES_DEBUG=none",', '"--env=GSK_RENDERER=gl",\n        "--env=G_MESSAGES_DEBUG=none",',
+     "pack:flatpak lets GTK choose the renderer"),
     ("55153962", "GNOME 50 runtime", "build-aux/app.drey.PaperPlane.Devel.json",
      '"runtime-version": "50",', '"runtime-version": "49",', "pack:flatpak runtime is GNOME 50"),
     ("8261f0c9", "Flatpak uses the GTK of the runtime", "build-aux/app.drey.PaperPlane.Devel.json",
