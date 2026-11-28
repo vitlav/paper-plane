@@ -74,6 +74,25 @@ impl Command {
     fn replaces_source(&self) -> bool {
         matches!(self, Self::Load { .. } | Self::Unload { .. })
     }
+
+    /// Whether this command still applies after a change of source: the
+    /// audio settings belong to the pipeline, not to the source, and a load
+    /// does not set them again.
+    fn outlives_source(&self) -> bool {
+        matches!(self, Self::Audio { .. })
+    }
+}
+
+/// Drops the queued commands that a later change of source supersedes,
+/// keeping the ones that outlive it, in order.
+fn compact(queue: &mut Vec<Command>) {
+    if let Some(last) = queue.iter().rposition(Command::replaces_source) {
+        let mut index = 0;
+        queue.retain(|command| {
+            index += 1;
+            index > last || command.outlives_source()
+        });
+    }
 }
 
 /// A notification from the pipeline or the worker thread.
@@ -198,9 +217,7 @@ fn run_worker(
         // Commands that piled up while the pipeline was busy are applied at
         // once, skipping those that a later change of source supersedes.
         queue.extend(commands.try_iter());
-        if let Some(last) = queue.iter().rposition(Command::replaces_source) {
-            queue.drain(..last);
-        }
+        compact(&mut queue);
 
         for command in std::mem::take(&mut queue) {
             match command {
@@ -675,6 +692,56 @@ pub(super) mod tests {
 
     use super::*;
     use crate::ui::session::playback_manager::tests::silent_wav;
+
+    fn load(generation: u64) -> Command {
+        Command::Load {
+            generation,
+            uri: format!("file:///{generation}"),
+        }
+    }
+
+    /// What is left of a queue after compacting it, as text.
+    fn compacted(mut queue: Vec<Command>) -> Vec<String> {
+        compact(&mut queue);
+        queue
+            .iter()
+            .map(|command| match command {
+                Command::Load { generation, .. } => format!("load {generation}"),
+                Command::Unload { generation } => format!("unload {generation}"),
+                Command::Play => "play".into(),
+                Command::Pause => "pause".into(),
+                Command::Seek(timestamp) => format!("seek {timestamp}"),
+                Command::Audio { muted, volume } => format!("audio {muted} {volume}"),
+                Command::QueryInfo { generation } => format!("info {generation}"),
+                Command::Stall(_) => "stall".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_source_keeps_the_audio_settings() {
+        // An animation in the chat history is loaded muted while the worker
+        // is busy: the mute must not be dropped with the superseded load.
+        assert_eq!(
+            compacted(vec![
+                load(1),
+                Command::Play,
+                Command::Audio { muted: true, volume: 0.0 },
+                load(2),
+                Command::Seek(5),
+                Command::Unload { generation: 3 },
+                Command::Audio { muted: false, volume: 0.5 },
+                load(4),
+                Command::Play,
+            ]),
+            ["audio true 0", "audio false 0.5", "load 4", "play"]
+        );
+        // Without a change of source nothing is dropped.
+        assert_eq!(
+            compacted(vec![Command::Play, Command::Seek(1), Command::Pause]),
+            ["play", "seek 1", "pause"]
+        );
+    }
 
     /// Runs the main context until `condition` holds, for at most 10 s.
     fn iterate_until(condition: impl Fn() -> bool) -> bool {
