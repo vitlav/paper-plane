@@ -650,15 +650,41 @@ impl ChatActionBar {
     }
 
     async fn save_message_as_draft(&self) {
-        if let Some(chat) = self.chat() {
+        if let Some(draft) = self.draft_to_save() {
+            draft.save().await;
+        }
+    }
+
+    /// What is being composed in the current chat, taken right away: the
+    /// draft is saved later, when the composer may show another chat.
+    fn draft_to_save(&self) -> Option<PendingDraft> {
+        let imp = self.imp();
+        Some(PendingDraft {
+            chat: self.chat()?,
+            reply_to_message_id: if let ChatActionBarState::Replying(id) = imp.state.get() {
+                id
+            } else {
+                0
+            },
+            text: imp.message_entry.formatted_text().map(|text| text.0),
+        })
+    }
+}
+
+/// The draft of a chat, captured before the composer changes.
+struct PendingDraft {
+    chat: model::Chat,
+    reply_to_message_id: MessageId,
+    text: Option<tdlib::types::FormattedText>,
+}
+
+impl PendingDraft {
+    async fn save(self) {
+        let chat = self.chat;
+        let reply_to_message_id = self.reply_to_message_id;
+        {
             let client_id = chat.session_().client_().id();
             let chat_id = chat.id();
-            let reply_to_message_id =
-                if let ChatActionBarState::Replying(id) = self.imp().state.get() {
-                    id
-                } else {
-                    0
-                };
             let reply_to = if reply_to_message_id != 0 {
                 Some(tdlib::enums::InputMessageReplyTo::Message(
                     tdlib::types::InputMessageReplyToMessage {
@@ -671,7 +697,16 @@ impl ChatActionBar {
             } else {
                 None
             };
-            let draft_message = self.imp().message_entry.as_markdown().await.map(|text| {
+            let text = match self.text {
+                Some(text) => Some(
+                    tdlib::functions::parse_markdown(text.clone(), client_id)
+                        .await
+                        .map(|tdlib::enums::FormattedText::FormattedText(text)| text)
+                        .unwrap_or(text),
+                ),
+                None => None,
+            };
+            let draft_message = text.map(|text| {
                 tdlib::types::DraftMessage {
                     reply_to,
                     date: glib::DateTime::now_local().unwrap().to_unix() as i32,
@@ -695,6 +730,9 @@ impl ChatActionBar {
             }
         }
     }
+}
+
+impl ChatActionBar {
 
     fn load_draft_message(&self, message: model::BoxedDraftMessage) {
         let imp = self.imp();
@@ -794,13 +832,11 @@ impl ChatActionBar {
             return;
         }
 
-        utils::spawn(clone!(
-            #[weak(rename_to = obj)]
-            self,
-            async move {
-                obj.save_message_as_draft().await;
-            }
-        ));
+        // The draft of the chat that is left is taken now: the save runs
+        // later, when the composer already shows the new chat.
+        if let Some(draft) = self.draft_to_save() {
+            utils::spawn(draft.save());
+        }
 
         let imp = self.imp();
         let mut bindings = imp.bindings.borrow_mut();
