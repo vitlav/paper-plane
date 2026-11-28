@@ -19,6 +19,13 @@ dependency('gio-2.0', version: '>= 2.84')
 dependency('gtk4', version: '>= 4.20')
 dependency('libadwaita-1', version: '>= 1.8')
 dependency('shumate-1.0', version: '>= 1')
+# The player (gstreamer-rs, gst-plugin-gtk4 with its dmabuf, Wayland and
+# X11/EGL support built into the application)
+dependency('gstreamer-1.0', version: '>= 1.24')
+dependency('gstreamer-video-1.0', version: '>= 1.24')
+dependency('gstreamer-allocators-1.0', version: '>= 1.24')
+dependency('gstreamer-gl-1.0', version: '>= 1.18')
+dependency('egl')
 
 # The tdlib-rs build script locates a system-installed TDLib via pkg-config at
 # cargo build time. That is only needed for the "pkg-config" backend (the

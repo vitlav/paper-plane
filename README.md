@@ -96,6 +96,7 @@ The following packages are required to build Paper Plane:
 - GLib >= 2.84
 - libshumate >= 1.0.0
 - libvpx (development headers)
+- GStreamer >= 1.24 with gstreamer-video, gstreamer-allocators and gstreamer-gl (development headers), and EGL
 - rlottie >= 0.2
 - TDLib 1.8.65 or 1.8.69 (the TL schema of every supported TDLib version is kept in `tdlib-rs/tl/api_<version>.tl`)
 - [Telegram API Credentials](https://my.telegram.org/) (optional, but recommended)
