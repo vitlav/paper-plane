@@ -187,16 +187,7 @@ impl ClientStateSession {
         }
     }
 
-    /// Returns the `model::User` of the specified id. Panics if the user is not present.
-    ///
-    /// Note that TDLib guarantees that types are always returned before their ids,
-    /// so if you use an id returned by TDLib, it should be expected that the
-    /// relative `model::User` exists in the list.
-    pub(crate) fn user(&self, user_id: UserId) -> model::User {
-        self.imp().users.borrow().get(&user_id).unwrap().clone()
-    }
-
-    /// Like [`Self::user`], but returns `None` instead of panicking when the user
+    /// Returns the `model::User` of the specified id, or `None` if the user
     /// has not been loaded yet.
     pub(crate) fn try_user(&self, user_id: UserId) -> Option<model::User> {
         self.imp().users.borrow().get(&user_id).cloned()
@@ -209,8 +200,8 @@ impl ClientStateSession {
     /// The "types are returned before their ids" guarantee holds for the update
     /// stream, but not always for results of direct requests such as
     /// `getChatHistory`, which can reference a sender that has not been pushed to
-    /// the client yet. Using this instead of [`Self::user`] there keeps message
-    /// construction from panicking on a not-yet-known sender.
+    /// the client yet. A placeholder keeps message construction from
+    /// panicking on a not-yet-known sender.
     pub(crate) fn user_or_fetch(&self, user_id: UserId) -> model::User {
         if let Some(user) = self.try_user(user_id) {
             return user;
@@ -294,7 +285,7 @@ impl ClientStateSession {
 
         result.map(|data| {
             let tdlib::enums::Users::Users(users) = data;
-            users.user_ids.into_iter().map(|id| self.user(id)).collect()
+            users.user_ids.into_iter().map(|id| self.user_or_fetch(id)).collect()
         })
     }
 
@@ -610,7 +601,7 @@ impl ClientStateSession {
                     Entry::Occupied(entry) => entry.get().update(data.secret_chat),
                     Entry::Vacant(entry) => {
                         entry.insert(model::SecretChat::new(
-                            self.user(data.secret_chat.user_id),
+                            self.user_or_fetch(data.secret_chat.user_id),
                             data.secret_chat,
                         ));
                     }
@@ -666,9 +657,10 @@ impl ClientStateSession {
             User(data) => {
                 self.upsert_user(data.user);
             }
-            UserStatus(data) => {
-                self.user(data.user_id).update_status(data.status);
-            }
+            UserStatus(data) => match self.try_user(data.user_id) {
+                Some(user) => user.update_status(data.status),
+                None => log::warn!("Dropping the status of the unknown user {}", data.user_id),
+            },
             _ => {}
         }
     }
@@ -794,6 +786,15 @@ mod tests {
 
             assert!(matches!(built.sender(), model::MessageSender::User(u) if u.id() == UNKNOWN_USER));
             assert!(session.try_user(UNKNOWN_USER).is_some());
+
+            // A status of a user that is not known is dropped, and a private
+            // chat with such a user gets a placeholder.
+            session.handle_update(enums::Update::UserStatus(types::UpdateUserStatus {
+                user_id: UNKNOWN_USER + 2,
+                status: enums::UserStatus::Empty,
+            }));
+            add_private_chat(&session, UNKNOWN_USER + 3, UNKNOWN_USER + 3, "Not loaded");
+            assert!(session.try_user(UNKNOWN_USER + 3).is_some());
 
             // The same for the original sender of a forwarded message.
             let mut td_message = message(ME, 2, DAY, 0, text("forwarded"));
