@@ -194,6 +194,51 @@ impl ClientStateSession {
         self.imp().users.borrow().get(&user_id).unwrap().clone()
     }
 
+    /// Like [`Self::user`], but returns `None` instead of panicking when the user
+    /// has not been loaded yet.
+    pub(crate) fn try_user(&self, user_id: UserId) -> Option<model::User> {
+        self.imp().users.borrow().get(&user_id).cloned()
+    }
+
+    /// Returns the `model::User` of the specified id, inserting a placeholder and
+    /// fetching the real user from TDLib in the background if it is not yet
+    /// cached.
+    ///
+    /// The "types are returned before their ids" guarantee holds for the update
+    /// stream, but not always for results of direct requests such as
+    /// `getChatHistory`, which can reference a sender that has not been pushed to
+    /// the client yet. Using this instead of [`Self::user`] there keeps message
+    /// construction from panicking on a not-yet-known sender.
+    pub(crate) fn user_or_fetch(&self, user_id: UserId) -> model::User {
+        if let Some(user) = self.try_user(user_id) {
+            return user;
+        }
+
+        log::warn!("User {user_id} referenced before being loaded; fetching it");
+
+        let placeholder = model::User::new_placeholder(self, user_id);
+        self.imp()
+            .users
+            .borrow_mut()
+            .insert(user_id, placeholder.clone());
+
+        let client_id = self.client_().id();
+        utils::spawn(clone!(
+            #[weak(rename_to = session)]
+            self,
+            async move {
+                match tdlib::functions::get_user(user_id, client_id).await {
+                    Ok(tdlib::enums::User::User(td_user)) => {
+                        session.upsert_user(td_user);
+                    }
+                    Err(e) => log::warn!("Failed to fetch user {user_id}: {e:?}"),
+                }
+            }
+        ));
+
+        placeholder
+    }
+
     /// Returns the `model::BasicGroup` of the specified id. Panics if the basic group is not present.
     ///
     /// Note that TDLib guarantees that types are always returned before their ids,
@@ -708,6 +753,28 @@ mod tests {
                 built.forward_info().unwrap().origin(),
                 model::MessageForwardOrigin::HiddenUser { .. }
             ));
+        });
+    }
+
+    /// The id of a user that no `updateUser` introduced.
+    const UNKNOWN_USER: UserId = 1_370_000_137;
+
+    /// A message of a sender that is not loaded yet (results of
+    /// getChatHistory can name one) is built with a placeholder user, which
+    /// is fetched meanwhile.
+    #[test]
+    fn messages_of_an_unknown_sender_are_built() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+
+            let mut td_message = message(ME, 1, DAY, 0, text("hello"));
+            td_message.sender_id =
+                enums::MessageSender::User(types::MessageSenderUser { user_id: UNKNOWN_USER });
+            let built = model::Message::new(&chat, td_message);
+
+            assert!(matches!(built.sender(), model::MessageSender::User(u) if u.id() == UNKNOWN_USER));
+            assert!(session.try_user(UNKNOWN_USER).is_some());
         });
     }
 }

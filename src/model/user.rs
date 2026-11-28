@@ -61,6 +61,16 @@ glib::wrapper! {
 }
 
 impl User {
+    /// Creates a bare placeholder user with only its id, used when a user is
+    /// referenced before TDLib has delivered it. All other properties take their
+    /// defaults until [`Self::update`] fills them in from a real `getUser`.
+    pub(crate) fn new_placeholder(session: &model::ClientStateSession, id: UserId) -> Self {
+        glib::Object::builder()
+            .property("session", session)
+            .property("id", id)
+            .build()
+    }
+
     pub(crate) fn new(session: &model::ClientStateSession, td_user: tdlib::types::User) -> Self {
         let obj: Self = glib::Object::builder()
             .property("session", session)

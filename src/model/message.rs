@@ -31,7 +31,7 @@ impl MessageSender {
 
         let session = chat.session_();
         match sender {
-            User(data) => Self::User(session.user(data.user_id)),
+            User(data) => Self::User(session.user_or_fetch(data.user_id)),
             Chat(data) => Self::Chat(session.try_chat(data.chat_id).unwrap_or_else(|| {
                 log::warn!(
                     "Unknown sender chat {} in chat {}, showing the chat itself",
