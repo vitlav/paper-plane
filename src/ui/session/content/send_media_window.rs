@@ -207,10 +207,13 @@ impl SendMediaWindow {
             })
         } else {
             // The photo is decoded off the main thread and may not be shown
-            // yet: TDLib then finds out the size itself (0 = unknown).
-            let (width, height) = imp.picture.paintable().map_or((0, 0), |paintable| {
-                (paintable.intrinsic_width(), paintable.intrinsic_height())
-            });
+            // yet: then its size is read from the header of the file, or
+            // left to TDLib to find out (0 = unknown).
+            let (width, height) = match imp.picture.paintable() {
+                Some(paintable) => (paintable.intrinsic_width(), paintable.intrinsic_height()),
+                None => gtk::gdk_pixbuf::Pixbuf::file_info(imp.path.get().unwrap())
+                    .map_or((0, 0), |(_, width, height)| (width, height)),
+            };
 
             InputMessageContent::InputMessagePhoto(InputMessagePhoto {
                 photo: tdlib::types::InputPhoto {
