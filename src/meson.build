@@ -38,12 +38,28 @@ endif
 # - "pkg-config" (default): locates a system-installed TDLib via pkg-config
 #   (offline; distributions, and the Flatpak, which builds its own TDLib).
 # - "download-tdlib": fetches a prebuilt TDLib binary from GitHub (needs network).
+#
+# Select where tlottie, the renderer of animated stickers, comes from.
+# - "system" (default): the system libtlottie, found with pkg-config.
+# - "bundled": the tlottie crate, built into the binary.
+#
+# The default features of Cargo.toml (a self-contained binary) are not used,
+# so that both choices are explicit.
 if get_option('tdlib-backend') == 'pkg-config'
-  tdlib_features = [ '--no-default-features', '--features', 'pkg-config' ]
+  tdlib_feature = 'pkg-config'
 else
-  tdlib_features = [ '--features', 'download-tdlib' ]
+  tdlib_feature = 'download-tdlib'
 endif
-cargo_options += tdlib_features
+if get_option('sticker-renderer') == 'system'
+  renderer_feature = 'tlottie'
+else
+  renderer_feature = 'tlottie-bundled'
+endif
+cargo_features = [
+  '--no-default-features',
+  '--features', tdlib_feature + ',' + renderer_feature,
+]
+cargo_options += cargo_features
 
 cargo_env = [ 'CARGO_HOME=' + meson.project_build_root() / 'cargo-home' ]
 
@@ -77,7 +93,7 @@ test (
     'clippy',
     '--manifest-path=@0@'.format(manifest_path),
     '--target-dir=@0@'.format(cargo_target_dir),
-    tdlib_features,
+    cargo_features,
     '--',
     '-D',
     'warnings',
@@ -118,7 +134,7 @@ test(
     'test',
     '--manifest-path=@0@'.format(manifest_path),
     '--target-dir=@0@'.format(meson.project_build_root() / 'src'),
-    tdlib_features,
+    cargo_features,
     '--',
     '--test-threads=1',
     '--nocapture',

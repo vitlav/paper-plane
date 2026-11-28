@@ -97,7 +97,7 @@ The following packages are required to build Paper Plane:
 - libshumate >= 1.0.0
 - libvpx (development headers)
 - GStreamer >= 1.24 with gstreamer-video, gstreamer-allocators and gstreamer-gl (development headers), and EGL
-- rlottie >= 0.2
+- libtlottie >= 1.0.6 (pkg-config `tlottie`, the renderer of animated stickers of Telegram Desktop), unless tlottie is built into the binary with `-Dsticker-renderer=bundled`
 - TDLib 1.8.65 or 1.8.69 (the TL schema of every supported TDLib version is kept in `tdlib-rs/tl/api_<version>.tl`)
 - [Telegram API Credentials](https://my.telegram.org/) (optional, but recommended)
 
@@ -116,18 +116,18 @@ sudo ninja -C _build install
 
 #### Build modes
 
-Paper Plane can be built in two ways, chosen with the Meson option `tdlib-backend` (the Cargo features `pkg-config` and `download-tdlib`):
+Paper Plane can be built in two ways, chosen with the Meson options `tdlib-backend` (the Cargo features `pkg-config` and `download-tdlib`) and `sticker-renderer` (the Cargo features `tlottie` and `tlottie-bundled`):
 
-- **With the system libraries** (`-Dtdlib-backend=pkg-config`, the default of Meson), for distributions: TDLib, rlottie, GStreamer, libshumate and the GNOME libraries are found with pkg-config, the TDLib API is generated from the TL schema of the system TDLib version (`tdlib-rs/tl/api_<version>.tl`), and nothing is downloaded at build time, so the build works offline (for example with `cargo vendor`d crates).
-- **Self-contained** (`-Dtdlib-backend=download-tdlib`, the default of a plain `cargo build`): a prebuilt TDLib is downloaded from GitHub at build time (requires network), and rlottie is built from its sources if pkg-config does not find it. This is meant for a single binary with few external dependencies.
+- **With the system libraries** (`-Dtdlib-backend=pkg-config -Dsticker-renderer=system`, the defaults of Meson), for distributions: TDLib, libtlottie, GStreamer, libshumate and the GNOME libraries are found with pkg-config, the TDLib API is generated from the TL schema of the system TDLib version (`tdlib-rs/tl/api_<version>.tl`), and nothing is downloaded at build time, so the build works offline (for example with `cargo vendor`d crates).
+- **Self-contained** (`-Dtdlib-backend=download-tdlib -Dsticker-renderer=bundled`, the default features of a plain `cargo build`): a prebuilt TDLib is downloaded from GitHub at build time (requires network), and tlottie is built into the binary from its git repository. This is meant for a single binary with few external dependencies.
 
 ```shell
-meson . _build -Dtg_api_id=ID -Dtg_api_hash=HASH -Dtdlib-backend=download-tdlib
+meson . _build -Dtg_api_id=ID -Dtg_api_hash=HASH -Dtdlib-backend=download-tdlib -Dsticker-renderer=bundled
 ninja -C _build
 sudo ninja -C _build install
 ```
 
-The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json`) bundles its own TDLib, built from source as a module of the manifest, and finds it with `-Dtdlib-backend=pkg-config`, since a Flatpak build must be offline.
+The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json`) bundles its own TDLib, built from source as a module of the manifest, and finds it with `-Dtdlib-backend=pkg-config`; tlottie is built into the binary (`-Dsticker-renderer=bundled`).
 
 ## Contribution
 

@@ -35,6 +35,12 @@ if get_option('tdlib-backend') == 'pkg-config'
   dependency('tdjson', version: '>= 1.8.65')
 endif
 
+# The renderer of animated stickers: the system libtlottie (the renderer of
+# Telegram Desktop), or tlottie built into the binary by cargo.
+if get_option('sticker-renderer') == 'system'
+  dependency('tlottie', version: '>= 1.0.6')
+endif
+
 glib_compile_resources = find_program('glib-compile-resources', required: true)
 glib_compile_schemas = find_program('glib-compile-schemas', required: true)
 desktop_file_validate = find_program('desktop-file-validate', required: false)

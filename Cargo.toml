@@ -8,11 +8,17 @@ edition = "2021"
 tdjson = "1.8.65"
 
 [features]
-default = ["download-tdlib"]
+# A plain `cargo build` makes a self-contained binary; Meson picks the
+# features with --no-default-features (see meson_options.txt).
+default = ["download-tdlib", "tlottie-bundled"]
 # Fetch a prebuilt TDLib binary at build time (requires network).
 download-tdlib = ["tdlib/download-tdlib"]
 # Locate TDLib through pkg-config (offline, requires a system-installed TDLib).
 pkg-config = ["tdlib/pkg-config"]
+# Render stickers with the system libtlottie (pkg-config tlottie).
+tlottie = ["rlt/backend-tlottie"]
+# Render stickers with tlottie built into the binary (from its git repository).
+tlottie-bundled = ["rlt/backend-tlottie-bundled"]
 
 [dependencies]
 adw = { version = "0.8", package = "libadwaita", features = ["v1_8"] }
@@ -34,7 +40,7 @@ matroska-demuxer = "0.8"
 pretty_env_logger = "0.5"
 qrcode-generator = { version = "5", default-features = false }
 regex = "1"
-rlt = { package = "gtk-rlottie", path = "crates/gtk-rlottie" }
+rlt = { git = "https://github.com/vitlav/gtk-tlottie.git", tag = "v0.10.0", package = "gtk-tlottie", default-features = false }
 shumate = { version = "0.7", package = "libshumate" }
 tdlib = { version = "1.4", package = "tdlib-rs", default-features = false }
 temp-dir = "0.1"
@@ -44,7 +50,6 @@ thiserror = "2"
 tdlib = { version = "1.4", package = "tdlib-rs", default-features = false }
 
 [workspace]
-members = ["crates/gtk-rlottie"]
 
 [profile.release]
 lto = true
