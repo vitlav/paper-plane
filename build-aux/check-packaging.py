@@ -103,6 +103,16 @@ def _():
         return "the app is not built with -Dtdlib-backend=pkg-config"
 
 
+@check("flatpak builds tlottie into the app, no rlottie")
+def _():
+    names = [m.get("name") for m in modules(manifest())]
+    if "rlottie" in names:
+        return "the manifest still builds rlottie"
+    app = manifest()["modules"][-1]
+    if "-Dsticker-renderer=bundled" not in app.get("config-opts", []):
+        return "the app is not built with -Dsticker-renderer=bundled"
+
+
 @check("CI builds with the image of the Flatpak runtime")
 def _():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
