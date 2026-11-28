@@ -14,7 +14,6 @@ use glib::subclass::Signal;
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
-use indexmap::map::Entry;
 use indexmap::IndexMap;
 
 use crate::model;
@@ -249,8 +248,10 @@ impl ClientManager {
     }
 
     pub(crate) fn handle_update(&self, update: tdlib::enums::Update, id: ClientId) {
-        let mut list = self.imp().0.borrow_mut();
-        if let Entry::Occupied(entry) = list.entry(id) {
+        // The map is not borrowed while the update is handled: handlers of
+        // the notification group and the client itself may use the manager.
+        let client = self.imp().0.borrow().get(&id).cloned();
+        if let Some(client) = client {
             if let tdlib::enums::Update::NotificationGroup(group) = update {
                 log::debug!(
                     "Received notification group {} for chat {}: {} added, {} removed",
@@ -259,8 +260,7 @@ impl ClientManager {
                     group.added_notifications.len(),
                     group.removed_notification_ids.len()
                 );
-                let session = entry
-                    .get()
+                let session = client
                     .state()
                     .and_downcast::<model::ClientStateSession>()
                     .unwrap();
@@ -270,9 +270,6 @@ impl ClientManager {
                     &[&model::BoxedUpdateNotificationGroup(group), &session],
                 );
             } else {
-                let client = entry.get().to_owned();
-                drop(list);
-
                 if matches!(
                     &update,
                     tdlib::enums::Update::AuthorizationState(state)
