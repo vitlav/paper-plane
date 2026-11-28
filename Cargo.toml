@@ -23,7 +23,7 @@ futures = { version = "0.3", default-features = false }
 gettext-rs = { version = "=0.7.0", features = ["gettext-system"] }
 gst = { version = "0.24", package = "gstreamer" }
 gst-plugin-gtk4 = { version = "0.14", features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
-gtk = { version = "0.10", package = "gtk4", features = ["gnome_49", "blueprint"] }
+gtk = { version = "0.10", package = "gtk4", features = ["gnome_48", "v4_20", "blueprint"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 indexmap = "2"
 libc = "0.2"

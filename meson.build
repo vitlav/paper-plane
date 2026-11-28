@@ -11,9 +11,11 @@ gnome = import('gnome')
 base_id = 'app.drey.PaperPlane'
 
 # The minimums of the features of the Rust bindings in Cargo.toml (gtk4-rs
-# gnome_49, libadwaita-rs v1_8), checked by build-aux/check-packaging.py
-dependency('glib-2.0', version: '>= 2.86')
-dependency('gio-2.0', version: '>= 2.86')
+# gnome_48 + v4_20, libadwaita-rs v1_8), checked by
+# build-aux/check-packaging.py. They are the versions of ALT p11: the UI
+# needs libadwaita 1.8 (Adw.ShortcutsDialog), nothing needs GLib 2.86.
+dependency('glib-2.0', version: '>= 2.84')
+dependency('gio-2.0', version: '>= 2.84')
 dependency('gtk4', version: '>= 4.20')
 dependency('libadwaita-1', version: '>= 1.8')
 dependency('shumate-1.0', version: '>= 1')

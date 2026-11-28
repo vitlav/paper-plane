@@ -138,7 +138,7 @@ MUTATIONS = [
      "flatpak-github-actions:gnome-50", "flatpak-github-actions:gnome-47",
      "pack:CI builds with the image of the Flatpak runtime"),
     ("6f2be144", "dependency minimums", "meson.build",
-     "dependency('gtk4', version: '>= 4.16')", "dependency('gtk4', version: '>= 4.12')",
+     "dependency('gtk4', version: '>= 4.20')", "dependency('gtk4', version: '>= 4.18')",
      "pack:meson requires the library versions the Rust bindings use"),
     ("2a3fff37", "new clone! syntax", "src/model/message.rs",
      "    pub(crate) fn toggle_reaction(", "    // clone!(@weak obj => move || {})\n    pub(crate) fn toggle_reaction(",

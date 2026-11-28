@@ -91,9 +91,9 @@ The following packages are required to build Paper Plane:
 - meson
 - cargo
 - blueprint-compiler
-- GTK >= 4.16
-- libadwaita >= 1.6
-- GLib >= 2.82
+- GTK >= 4.20
+- libadwaita >= 1.8
+- GLib >= 2.84
 - libshumate >= 1.0.0
 - libvpx (development headers)
 - rlottie >= 0.2
