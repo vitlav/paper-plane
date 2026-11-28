@@ -775,6 +775,15 @@ mod tests {
 
             assert!(matches!(built.sender(), model::MessageSender::User(u) if u.id() == UNKNOWN_USER));
             assert!(session.try_user(UNKNOWN_USER).is_some());
+
+            // The same for the original sender of a forwarded message.
+            let mut td_message = message(ME, 2, DAY, 0, text("forwarded"));
+            td_message.forward_info = forwarded_from(UNKNOWN_USER + 1);
+            let built = model::Message::new(&chat, td_message);
+            assert!(matches!(
+                built.forward_info().unwrap().origin(),
+                model::MessageForwardOrigin::User(u) if u.id() == UNKNOWN_USER + 1
+            ));
         });
     }
 }
