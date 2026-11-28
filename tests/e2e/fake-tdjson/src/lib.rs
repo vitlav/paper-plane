@@ -475,6 +475,9 @@ impl Engine {
                 let from = request["from_message_id"].as_i64().unwrap_or_default();
                 let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
                 let filter = request["filter"]["@type"].as_str().unwrap_or_default();
+                // Like TDLib, a query is looked for in the content (text,
+                // captions, file names), here in its JSON.
+                let query = request["query"].as_str().unwrap_or_default().to_lowercase();
                 let matching: Vec<types::Message> = self
                     .messages
                     .get(&chat_id)
@@ -484,6 +487,13 @@ impl Engine {
                             .rev()
                             .filter(|m| from == 0 || m.id <= from)
                             .filter(|m| scenario::matches_search_filter(m, filter))
+                            .filter(|m| {
+                                query.is_empty()
+                                    || serde_json::to_string(&m.content)
+                                        .unwrap_or_default()
+                                        .to_lowercase()
+                                        .contains(&query)
+                            })
                             .cloned()
                             .collect()
                     })

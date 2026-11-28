@@ -714,9 +714,11 @@ impl Chat {
     /// the last message if `from_id` is 0.
     ///
     /// See `searchChatMessages` in the TDLib documentation for more details.
+    /// Only the messages that match `query` are found, if it is not empty.
     pub(crate) async fn search_filtered_messages(
         &self,
         filter: tdlib::enums::SearchMessagesFilter,
+        query: &str,
         from_id: MessageId,
         limit: i32,
     ) -> Result<FilteredSearchPage, tdlib::types::Error> {
@@ -724,7 +726,7 @@ impl Chat {
         let result = tdlib::functions::search_chat_messages(
             self.id(),
             None,
-            String::new(),
+            query.to_owned(),
             None,
             from_id,
             0,

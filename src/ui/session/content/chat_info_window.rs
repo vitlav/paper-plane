@@ -68,6 +68,9 @@ mod imp {
         /// The text searched for in the lists of the shared media, in lower
         /// case, or empty.
         pub(super) query: RefCell<String>,
+        /// Changes with every new search, so that the pages of an older one
+        /// are dropped.
+        pub(super) search_generation: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -447,33 +450,54 @@ impl ChatInfoWindow {
             .collect();
     }
 
-    /// Shows the rows of the lists that match `query`, in lower case, in
-    /// what they show, e.g. the name of a file, or all of them if it is
-    /// empty.
+    /// Searches the lists for `query`, in lower case, or shows all of their
+    /// messages if it is empty. TDLib finds the messages (searchChatMessages
+    /// with the query), page by page as the list is scrolled, and of them
+    /// the rows that match in what they show, e.g. the name of a file, are
+    /// shown.
     fn search_shared_media(&self, query: String) {
         let imp = self.imp();
         if *imp.query.borrow() == query {
             return;
         }
         imp.query.replace(query);
+        imp.search_generation.set(imp.search_generation.get() + 1);
 
+        // The lists start again with the first page of the new search.
         for list in [
             &*imp.files_list,
             &*imp.links_list,
             &*imp.voice_list,
             &*imp.music_list,
         ] {
-            list.invalidate_filter();
+            list.remove_all();
+        }
+        for section in imp.sections.borrow().iter() {
+            if section.kind != SharedMediaKind::Media {
+                section.next_from_message_id.set(0);
+                section.is_loading.set(false);
+                section.is_complete.set(false);
+            }
         }
         self.update_no_results();
         self.load_while_searching();
     }
 
-    /// Loads the rest of the visible list while searching in it, so that the
-    /// search finds the older messages as well.
+    /// Loads the first page of the search in the visible list, if it is not
+    /// loaded yet; the next ones are loaded as the list is scrolled.
     fn load_while_searching(&self) {
-        if !self.imp().query.borrow().is_empty() && self.visible_list().is_some() {
-            self.load_more_of_visible_section();
+        let imp = self.imp();
+        if imp.query.borrow().is_empty() {
+            return;
+        }
+        let Some((index, _)) = self.visible_list() else {
+            return;
+        };
+        let not_started = imp.sections.borrow().get(index).is_some_and(|section| {
+            section.next_from_message_id.get() == 0 && !section.is_complete.get()
+        });
+        if not_started {
+            self.load_section(index);
         }
     }
 
@@ -576,6 +600,12 @@ impl ChatInfoWindow {
         let kind = section.kind;
         let from_id = section.next_from_message_id.get();
         let chat = self.chat().unwrap().clone();
+        let generation = imp.search_generation.get();
+        let query = if kind == SharedMediaKind::Media {
+            String::new()
+        } else {
+            imp.query.borrow().clone()
+        };
 
         utils::spawn(clone!(
             #[weak(rename_to = obj)]
@@ -588,10 +618,18 @@ impl ChatInfoWindow {
                 };
 
                 let result = chat
-                    .search_filtered_messages(kind.filter(), from_id, limit)
+                    .search_filtered_messages(kind.filter(), &query, from_id, limit)
                     .await;
 
-                obj.handle_section_page(index, from_id, result);
+                if obj.imp().search_generation.get() != generation {
+                    // The search changed meanwhile, and so did the list. The
+                    // tabs are still shown once every first page is in.
+                    if from_id == 0 && generation == 0 {
+                        obj.first_page_done();
+                    }
+                    return;
+                }
+                obj.handle_section_page(index, from_id, generation, result);
             }
         ));
     }
@@ -600,6 +638,7 @@ impl ChatInfoWindow {
         &self,
         index: usize,
         from_id: MessageId,
+        generation: u64,
         result: Result<model::FilteredSearchPage, tdlib::types::Error>,
     ) {
         let imp = self.imp();
@@ -621,7 +660,9 @@ impl ChatInfoWindow {
             };
 
             let kind = section.kind;
-            let is_first_page = from_id == 0;
+            // Only the first pages without a search tell which tabs have
+            // anything at all.
+            let is_first_page = from_id == 0 && generation == 0;
 
             // TDLib may answer the next page with the message it started from.
             let messages: Vec<_> = page
@@ -646,15 +687,10 @@ impl ChatInfoWindow {
             }
         }
 
-        if from_id == 0 {
-            let pending = imp.first_pages_pending.get().saturating_sub(1);
-            imp.first_pages_pending.set(pending);
-            if pending == 0 {
-                self.show_shared_media();
-            }
+        if from_id == 0 && generation == 0 {
+            self.first_page_done();
         }
         self.update_no_results();
-        self.load_while_searching();
 
         // Wait for the new content to be allocated before measuring it.
         glib::idle_add_local_once(clone!(
@@ -662,6 +698,16 @@ impl ChatInfoWindow {
             self,
             move || obj.fill_viewport_if_needed()
         ));
+    }
+
+    /// Counts the first page of a tab as arrived, see `show_shared_media`.
+    fn first_page_done(&self) {
+        let imp = self.imp();
+        let pending = imp.first_pages_pending.get().saturating_sub(1);
+        imp.first_pages_pending.set(pending);
+        if pending == 0 {
+            self.show_shared_media();
+        }
     }
 
     /// Shows the shared media once the first page of every tab arrived, with
