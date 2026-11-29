@@ -110,5 +110,7 @@ what it does): it raises the version in `meson.build`, `Cargo.toml` and
 Commits since the last tag, checks `po/POTFILES.in` and the translations, and
 makes the branch `release/vVERSION` for a pull request. After its merge the
 tag `vVERSION` is signed and pushed; CI builds the source tarball with the
-vendored crates and the Flatpak bundle and drafts the GitHub Release, which
+vendored crates and the Flatpak bundle of `app.drey.PaperPlane`
+(`build-aux/app.drey.PaperPlane.json`, the default profile, while pull
+requests and `main` build the Devel one) and drafts the GitHub Release, which
 the maintainer publishes.
