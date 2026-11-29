@@ -262,8 +262,14 @@ pub(crate) fn gtk_check() {
         };
         assert!(opens(text.upcast_ref()), "plain text opens the menu");
         assert!(!opens(media.upcast_ref()), "media handle their clicks");
-        assert!(!opens(any_button.upcast_ref()), "so do gestures for any button");
-        assert!(opens(secondary.upcast_ref()), "a right click gesture is not a tap");
+        assert!(
+            !opens(any_button.upcast_ref()),
+            "so do gestures for any button"
+        );
+        assert!(
+            opens(secondary.upcast_ref()),
+            "a right click gesture is not a tap"
+        );
         assert!(!opens(button.upcast_ref()), "buttons handle their clicks");
         assert!(!tap_opens_menu(base.upcast_ref(), -10.0, -10.0), "outside");
 

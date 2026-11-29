@@ -411,8 +411,7 @@ impl Application {
                     .downcast_ref::<model::Message>()
                     .is_some_and(|message| message.id() == id)
             });
-        let Some(base) = row.and_then(|row| descendant::<ui::MessageBase>(row.upcast_ref()))
-        else {
+        let Some(base) = row.and_then(|row| descendant::<ui::MessageBase>(row.upcast_ref())) else {
             log::warn!("auto-message-menu: message {id} is not shown");
             return;
         };
@@ -856,7 +855,15 @@ mod tests {
     fn artifacts_stay_in_the_output_directory() {
         assert!(is_artifact_name("profile-desktop.png"));
         assert!(is_artifact_name("state.txt"));
-        for name in ["", "../x.png", "/tmp/x.png", "a/b.png", ".hidden", "..", "x\\y"] {
+        for name in [
+            "",
+            "../x.png",
+            "/tmp/x.png",
+            "a/b.png",
+            ".hidden",
+            "..",
+            "x\\y",
+        ] {
             assert!(!is_artifact_name(name), "{name:?}");
         }
     }
