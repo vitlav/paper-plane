@@ -50,7 +50,7 @@ regex = "1"
 rlt = { git = "https://github.com/vitlav/gtk-tlottie.git", tag = "v0.11.0", package = "gtk-tlottie", default-features = false }
 shumate = { version = "0.8", package = "libshumate" }
 tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
-temp-dir = "0.1"
+temp-dir = "0.2"
 thiserror = "2"
 
 [build-dependencies]
