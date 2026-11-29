@@ -19,9 +19,26 @@ use crate::types::MessageId;
 /// TDLib, which never answers in tests). Without this, they would end up on
 /// the global default context, which the GTK test iterates from another
 /// thread.
+///
+/// The context is iterated before it is left, for a while if needed, until
+/// nothing is pending on it: the result of an asynchronous operation of GIO
+/// (a `GTask`) is a source on this context that holds a reference to the
+/// context, and the context, its sources and everything they hold (the
+/// futures that wait for TDLib) would never be freed.
 pub(crate) fn isolated<R>(f: impl FnOnce() -> R) -> R {
-    glib::MainContext::new()
-        .with_thread_default(f)
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let result = f();
+            for _ in 0..100 {
+                while context.iteration(false) {}
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                if !context.pending() {
+                    break;
+                }
+            }
+            result
+        })
         .expect("a new main context can be acquired")
 }
 
