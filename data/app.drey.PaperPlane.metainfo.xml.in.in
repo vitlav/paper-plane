@@ -43,6 +43,59 @@
   <url type="translate">https://hosted.weblate.org/engage/paper-plane</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.1" date="2026-11-29">
+      <description translate="no">
+        <p>Paper Plane 0.1.1 brings together the work of the forks of Paper Plane, with many new features and fixes, and changes how it is built.</p>
+        <p>New features:</p>
+        <ul>
+          <li>A media viewer for photos and videos, with zoom by buttons, keys and gestures.</li>
+          <li>Voice notes, played in the message rows and in a player bar.</li>
+          <li>WebM stickers, video playback in chats, and animated emoji with their skin tones.</li>
+          <li>Message reactions of every type; a tap opens the reaction menu.</li>
+          <li>Messages are selected like in the Telegram mobile client, and their text can be selected and copied.</li>
+          <li>The profile of a chat shows the shared media, files, links and voice messages.</li>
+          <li>Settings for the automatic download of media and the autoplay of videos; Paper Plane can keep running in the background.</li>
+          <li>The message jumped to is highlighted, and the keyboard shortcuts dialog lists the keys of the chat history and of the media viewer.</li>
+        </ul>
+        <p>Fixes:</p>
+        <ul>
+          <li>Many crashes are fixed: on messages and forwards from users that are not loaded yet, when a chat or a session is gone, when TDLib rejects a request, on unsupported login states and on pasting images.</li>
+          <li>A chat opens at the newest messages without loading its whole history, and a message sent from an older part of a chat is shown.</li>
+          <li>The draft of a chat is saved when the chat is left, and messages can be edited when TDLib gives no Markdown of them.</li>
+          <li>The interface is smoother: avatars, thumbnails and animations are decoded off the main thread and the rows of the chat list are reused.</li>
+          <li>The translations are applied to all the strings of the application code.</li>
+          <li>Playback goes on with the next source after a failed one on GStreamer 1.26.</li>
+        </ul>
+        <p>Building and packaging:</p>
+        <ul>
+          <li>Animated stickers are rendered by tlottie, the renderer of Telegram Desktop, instead of the vendored rlottie: the system libtlottie 1.0.6 or newer by default, or tlottie built into the binary with -Dsticker-renderer=bundled.</li>
+          <li>TDLib 1.8.65 to 1.8.71 is supported (tdjson 1.8.65 or newer). The TDLib API is generated from the schema of the TDLib found, so a build with the system libraries works offline. The new Meson options tdlib-backend, local-tdlib-path and tdlib-static choose a system, locally built or downloaded TDLib.</li>
+          <li>The minimum versions are GLib 2.84, GTK 4.20, libadwaita 1.8 and GStreamer 1.24 with EGL.</li>
+          <li>The Flatpak uses the GNOME 50 runtime and bundles TDLib 1.8.71 built from source.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.0~beta.6" date="2026-10-19">
+      <description translate="no">
+        <p>This is the sixth beta release of Paper Plane 0.1.0, the first one from the maintained fork, with an updated TDLib and bug fixes:</p>
+        <ul>
+          <li>Paper Plane now uses tdlib-rs and works with TDLib 1.8.65; the TDLib API is generated from the schema of the system TDLib, so logging in with a newer TDLib no longer hangs.</li>
+          <li>Logging in no longer panics on unexpected authorization states.</li>
+          <li>Messages are marked as read when they are viewed. (#630, #633)</li>
+          <li>The API credentials can be given at runtime. (#635)</li>
+          <li>Initial support for the Replies chat. (#467)</li>
+          <li>Secret chats got their own style. (#625)</li>
+          <li>The application no longer crashes on quit: TDLib clients are closed before quitting.</li>
+          <li>No panic when a session is logging out or closing.</li>
+          <li>Sessions on the test data centers (--test-dc) are kept apart from the production ones.</li>
+          <li>The Flatpak build uses the old GL renderer. (#631)</li>
+          <li>The doap file and the appdata have been fixed. (#572, #621)</li>
+          <li>Dependencies have been updated: gtk-rs 0.9, libadwaita-rs 0.7, libshumate 0.6. (#627, #644)</li>
+          <li>Translations have been updated. (#618)</li>
+          <li>Project links point to the maintained fork.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0~beta.5" date="2023-11-03">
       <description translate="no">
         <p>This is the fifth beta release of Paper Plane 0.1.0 with new features and bug fixes:</p>
