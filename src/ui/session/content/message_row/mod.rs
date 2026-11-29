@@ -262,7 +262,7 @@ impl Row {
         // The second press of a double click with a mouse must not undo the
         // first, but it is still claimed so that it does not reply to the
         // message. GTK counts quick taps as multi-presses wherever they land,
-        // and every tap is a toggle for the user (undoing a mis-tap), so a
+        // and every tap is a toggle for the user (undoing a wrong tap), so a
         // touch is always armed.
         imp.selection_armed
             .set(press_arms_toggle(is_touch, n_press));

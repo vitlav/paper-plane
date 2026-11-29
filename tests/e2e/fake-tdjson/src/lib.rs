@@ -711,7 +711,7 @@ impl Engine {
             .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
             .unwrap_or_default();
 
-        let mut pendings = vec![];
+        let mut copies = vec![];
         for id in ids {
             let Some(original) = self.messages[&from_chat_id].get(&id).cloned() else {
                 continue;
@@ -753,15 +753,15 @@ impl Engine {
             let mut sent = copy;
             sent.id = sent_id;
             sent.sending_state = None;
-            pendings.push((pending, sent, pending_id));
+            copies.push((pending, sent, pending_id));
         }
 
         let messages = types::Messages {
-            total_count: pendings.len() as i32,
-            messages: pendings.iter().map(|(p, _, _)| Some(p.clone())).collect(),
+            total_count: copies.len() as i32,
+            messages: copies.iter().map(|(p, _, _)| Some(p.clone())).collect(),
         };
         self.emit(client_id, enums::Messages::Messages(messages), extra);
-        for (pending, sent, pending_id) in pendings {
+        for (pending, sent, pending_id) in copies {
             self.update(
                 client_id,
                 enums::Update::NewMessage(types::UpdateNewMessage { message: pending }),
