@@ -1,0 +1,58 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the chat ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Paper Plane version
+      description: From the About window, or `paper-plane --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How Paper Plane is installed
+      options:
+        - Flatpak (Flathub or the CI bundle)
+        - Distribution package
+        - Built from source with Meson
+        - Built from source with Cargo
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: tdlib
+    attributes:
+      label: TDLib version
+      description: "`pkg-config --modversion tdjson`, or the version of the Flatpak or the package."
+  - type: input
+    id: gtk
+    attributes:
+      label: GTK and libadwaita versions
+      description: "`pkg-config --modversion gtk4 libadwaita-1`, or the GNOME runtime of the Flatpak."
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and desktop
+      placeholder: ALT p11, GNOME 49 on Wayland
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Output of `RUST_BACKTRACE=1 G_MESSAGES_DEBUG=all paper-plane` (without phone numbers and message texts)."
+      render: shell
