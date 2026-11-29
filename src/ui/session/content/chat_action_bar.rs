@@ -475,10 +475,18 @@ impl ChatActionBar {
                 match message.content().0 {
                     tdlib::enums::MessageContent::MessageText(data) => {
                         utils::block_on(async move {
-                            let tdlib::enums::FormattedText::FormattedText(markdown_text) =
-                                tdlib::functions::get_markdown_text(data.text, client_id)
-                                    .await
-                                    .unwrap();
+                            let markdown_text = match tdlib::functions::get_markdown_text(
+                                data.text.clone(),
+                                client_id,
+                            )
+                            .await
+                            {
+                                Ok(tdlib::enums::FormattedText::FormattedText(text)) => text,
+                                Err(e) => {
+                                    log::warn!("Failed to get the Markdown of a message: {e:?}");
+                                    data.text
+                                }
+                            };
 
                             self.imp()
                                 .message_entry
