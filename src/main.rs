@@ -31,7 +31,9 @@ pub(crate) static TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
 fn main() -> glib::ExitCode {
     // Prepare i18n before anything is translated, the descriptions of the
     // command line options included, and before any other thread runs.
-    gettextrs::setlocale(LocaleCategory::LcAll, "");
+    // SAFETY: no other thread runs yet, so nothing reads the environment or
+    // the locale while setlocale() changes them.
+    unsafe { gettextrs::setlocale(LocaleCategory::LcAll, "") };
     gettextrs::bindtextdomain(config::GETTEXT_PACKAGE, config::LOCALEDIR)
         .expect("Unable to bind the text domain");
     gettextrs::textdomain(config::GETTEXT_PACKAGE).expect("Unable to switch to the text domain");

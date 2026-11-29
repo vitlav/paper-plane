@@ -31,7 +31,7 @@ anyhow = "1"
 async-channel = "2"
 ellipse = "0.2"
 futures = { version = "0.3", default-features = false }
-gettext-rs = { version = "=0.7.0", features = ["gettext-system"] }
+gettext-rs = { version = "0.8", features = ["gettext-system"] }
 gst = { version = "0.24", package = "gstreamer" }
 gst-plugin-gtk4 = { version = "0.14", features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
 gtk = { version = "0.10", package = "gtk4", features = ["gnome_48", "v4_20", "blueprint"] }
