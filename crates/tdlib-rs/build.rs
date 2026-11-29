@@ -293,9 +293,10 @@ fn download_tdlib() {
 
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).unwrap();
-        let outpath = Path::new(&out_dir).join(file.name());
+        let name = file.name().unwrap().into_owned();
+        let outpath = Path::new(&out_dir).join(&name);
 
-        if (*file.name()).ends_with('/') {
+        if name.ends_with('/') {
             std::fs::create_dir_all(&outpath).unwrap();
         } else {
             if let Some(p) = outpath.parent()

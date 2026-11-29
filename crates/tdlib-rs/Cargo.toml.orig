@@ -46,7 +46,7 @@ serde_with = "3"
 system-deps = { version = "7", optional = true }
 pkg-config = { version = "0.3", optional = true }
 ureq = { version = "3", optional = true }
-zip = { version = "8", optional = true }
+zip = { version = "9", optional = true }
 dirs = "6"
 
 [build-dependencies]
@@ -55,7 +55,7 @@ tdlib-rs-parser = { workspace = true }
 system-deps = { version = "7", optional = true }
 pkg-config = { version = "0.3", optional = true }
 ureq = { version = "3", optional = true }
-zip = { version = "8", optional = true }
+zip = { version = "9", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
