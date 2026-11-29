@@ -11,5 +11,8 @@
       "messages": [{ "id": 1, "text": "Bob says hello", "ago": 120 }]
     }
   ],
-  "public": [{ "id": 2001, "name": "Alice News" }]
+  "public": [
+    { "id": 2001, "name": "Alice News" },
+    { "id": 3001, "name": "Alice Channel", "channel": true }
+  ]
 }

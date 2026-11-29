@@ -55,6 +55,9 @@ fn default_now() -> i32 {
 pub struct Person {
     pub id: i64,
     pub name: String,
+    /// A public chat that is a channel (a supergroup) instead of a user.
+    #[serde(default)]
+    pub channel: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -508,6 +511,49 @@ pub fn unlisted_chat(person: &Person) -> types::Chat {
     let mut chat = private_chat(&spec, 0);
     chat.positions = vec![];
     chat
+}
+
+/// The chat id of the channel of a public [`Person`] with `channel` set.
+pub fn channel_chat_id(person: &Person) -> i64 {
+    -1_000_000_000_000 - person.id
+}
+
+/// The supergroup and the chat (not in any chat list) of a public channel.
+pub fn channel(person: &Person) -> (types::Supergroup, types::Chat) {
+    let supergroup = types::Supergroup {
+        id: person.id,
+        usernames: None,
+        date: 0,
+        status: enums::ChatMemberStatus::Left,
+        member_count: 1000,
+        boost_level: 0,
+        has_automatic_translation: false,
+        has_linked_chat: false,
+        has_location: false,
+        sign_messages: false,
+        show_message_sender: false,
+        join_to_send_messages: false,
+        join_by_request: false,
+        is_slow_mode_enabled: false,
+        is_channel: true,
+        is_broadcast_group: false,
+        is_forum: false,
+        is_direct_messages_group: false,
+        is_administered_direct_messages_group: false,
+        verification_status: None,
+        has_direct_messages_group: false,
+        has_forum_tabs: false,
+        restriction_info: None,
+        paid_message_star_count: 0,
+        active_story_state: None,
+    };
+    let mut chat = unlisted_chat(person);
+    chat.id = channel_chat_id(person);
+    chat.r#type = enums::ChatType::Supergroup(types::ChatTypeSupergroup {
+        supergroup_id: person.id,
+        is_channel: true,
+    });
+    (supergroup, chat)
 }
 
 /// The reaction type of a key of a [`ReactionSpec`].

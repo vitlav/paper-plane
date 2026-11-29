@@ -634,15 +634,22 @@ def test_scroll_down_jumps_to_the_first_unread(app):
 
 def test_search_finds_chats_contacts_and_public_chats(app):
     """The sidebar search asks TDLib for local and server chats, contacts
-    and public chats, and lists them by section (c7e6d966)."""
+    and public chats, and lists them by section (c7e6d966).
+
+    The public chats are new to the app: as TDLib does, the fake sends their
+    updateUser, updateSupergroup and updateNewChat right before the reply
+    that names them, and all of them are listed (the reply used to overtake
+    the updates, and a found chat was then left out)."""
     app.wait_until_logged_in()
     app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
     app.action("auto-search", "'alice'")
     state = app.wait_for(
         "the search results",
-        lambda: (s := app.state()) and "Alice News" in s.get("search-results", []) and s,
+        lambda: (s := app.state()) and "#Global" in s.get("search-results", []) and s,
     )
     results = state["search-results"]
+    assert "Alice News" in results, results
+    assert "Alice Channel" in results, results
     assert "Alice Example" in results, results
     assert "Bob Example" not in results, results
     # Alice's chat is found locally, so the server and contact searches do

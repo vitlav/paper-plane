@@ -396,13 +396,27 @@ impl Engine {
                     .filter(|p| p.name.to_lowercase().contains(&query))
                     .cloned()
                     .collect();
+                // As TDLib does, the updates of the found chats come right
+                // before the reply that names them.
                 for person in &found {
+                    if person.channel {
+                        let (supergroup, chat) = scenario::channel(person);
+                        self.update(
+                            client_id,
+                            enums::Update::Supergroup(types::UpdateSupergroup { supergroup }),
+                        );
+                        self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
+                        continue;
+                    }
                     let user = scenario::user(person);
                     self.update(client_id, enums::Update::User(types::UpdateUser { user }));
                     let chat = scenario::unlisted_chat(person);
                     self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
                 }
-                let chat_ids: Vec<i64> = found.iter().map(|p| p.id).collect();
+                let chat_ids: Vec<i64> = found
+                    .iter()
+                    .map(|p| if p.channel { scenario::channel_chat_id(p) } else { p.id })
+                    .collect();
                 self.emit(
                     client_id,
                     enums::Chats::Chats(types::Chats {
