@@ -5,3 +5,16 @@ check-file = false
 [type.svg]
 extend-glob = ["*.svg"]
 check-file = false
+
+[files]
+# A copy of the tdlib-rs fork: the TL schemas are TDLib data, typos in the
+# rest are fixed in the fork.
+extend-exclude = ["crates/"]
+
+[default]
+# Abbreviated commit hashes.
+extend-ignore-re = ["\\b[0-9a-f]{7,40}\\b"]
+
+[default.extend-words]
+# G_DEBUG=fatal-criticals, GLib-CRITICAL messages.
+criticals = "criticals"
