@@ -180,6 +180,18 @@ fn make_pipeline(video_sink: Option<&gst::Element>) -> Option<gst::Element> {
         pipeline.set_property("video-sink", video_sink);
     }
 
+    // The tests play to a fake audio device: a build container or a CI
+    // runner has none, and autoaudiosink then fails with "Resource not
+    // found". The sink keeps the clock, so the playback takes as long as with
+    // a real device.
+    #[cfg(test)]
+    if let Ok(sink) = gst::ElementFactory::make("fakesink")
+        .property("sync", true)
+        .build()
+    {
+        pipeline.set_property("audio-sink", &sink);
+    }
+
     Some(pipeline)
 }
 
