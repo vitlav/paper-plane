@@ -10,8 +10,8 @@
   <a href="https://hosted.weblate.org/engage/paper-plane/">
     <img src="https://hosted.weblate.org/widgets/paper-plane/-/main/svg-badge.svg" alt="Translation status" />
   </a>
-  <a href="https://github.com/paper-plane-developers/paper-plane/actions/workflows/ci.yml">
-    <img src="https://github.com/paper-plane-developers/paper-plane/actions/workflows/ci.yml/badge.svg" alt="CI status"/>
+  <a href="https://github.com/vitlav/paper-plane/actions/workflows/ci.yml">
+    <img src="https://github.com/vitlav/paper-plane/actions/workflows/ci.yml/badge.svg" alt="CI status"/>
   </a>
   <a href="https://repology.org/project/paper-plane/versions">
     <img src="https://repology.org/badge/tiny-repos/paper-plane.svg" alt="Packaging status">
@@ -29,6 +29,8 @@
 
 Paper Plane is an alternative Telegram client.
 It uses libadwaita for its user interface and strives to meet the design principles of the GNOME desktop.
+
+This repository, [vitlav/paper-plane](https://github.com/vitlav/paper-plane), is the maintained line of Paper Plane: it continues the original [paper-plane-developers/paper-plane](https://github.com/paper-plane-developers/paper-plane) and gathers the work of its forks, in particular of [aleks-demin](https://github.com/aleks-demin/paper-plane) and [antono](https://github.com/antono/paper-plane), to whom many thanks. Releases are made more often than upstream does. The development goes on in the branch `next`, which is to become the main branch `master`.
 
 Paper Plane is still under development and not yet feature-complete.
 However, the following things are already working:
@@ -69,7 +71,7 @@ flatpak update
 
 ### CI Build (Not Recommended)
 
-You can also grab the latest CI build with test API credentials from [here](https://nightly.link/paper-plane-developers/paper-plane/workflows/ci/main).
+You can also grab the latest CI build with test API credentials from [here](https://nightly.link/vitlav/paper-plane/workflows/ci/next).
 Then you need to unzip the archive's content and install the application with the command `flatpak install paper-plane.flatpak`. Keep in mind that these test credentials are even more riskier than those from the Flathub release. Also, you need to manually keep it updated.
 
 ## Telegram API Credentials
@@ -86,7 +88,7 @@ Using Gnome Builder is the easiest way to get the app built without even using t
 
 #### Prerequisites
 
-The following packages are required to build Paper Plane:
+The following packages are required to build Paper Plane. The minimum versions are those of ALT p11 (the oldest stack that is tested, by the job `minimum` of CI); newer libraries work, and the API newer than the minimum is used under a version check:
 
 - meson
 - cargo
@@ -109,7 +111,7 @@ Additionally, Paper Plane requires the following GStreamer plugins installed in 
 #### Instructions
 
 ```shell
-meson . _build -Dtg_api_id=ID -Dtg_api_hash=HASH
+meson setup _build -Dtg_api_id=ID -Dtg_api_hash=HASH
 ninja -C _build
 sudo ninja -C _build install
 ```
@@ -122,21 +124,33 @@ Paper Plane can be built in two ways, chosen with the Meson options `tdlib-backe
 - **Self-contained**, for a single binary with few external dependencies: TDLib built from source and installed into a prefix (`-Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=PREFIX`, the TDLib API is generated from the schema of its version, offline), or a prebuilt TDLib downloaded from GitHub at build time (`-Dtdlib-backend=download-tdlib`, requires network; the default features of a plain `cargo build`), and tlottie built into the binary from its git repository (`-Dsticker-renderer=bundled`). With `-Dtdlib-static=true` TDLib is linked statically; OpenSSL and zlib are linked statically too when the `lib` directory of the prefix has `libssl.a`, `libcrypto.a` and `libz.a`, and are the shared libraries of the system otherwise (`TDLIB_RS_STATIC_DEPS=auto|static|system` of tdlib-rs chooses).
 
 ```shell
-meson . _build -Dtg_api_id=ID -Dtg_api_hash=HASH -Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=$HOME/td -Dsticker-renderer=bundled
+meson setup _build -Dtg_api_id=ID -Dtg_api_hash=HASH -Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=$HOME/td -Dsticker-renderer=bundled
 ninja -C _build
 sudo ninja -C _build install
 ```
 
 The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json`) bundles its own TDLib, built from source as a module of the manifest, and links it with `-Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=/app`; tlottie is built into the binary (`-Dsticker-renderer=bundled`).
 
+#### Meson options
+
+| Option | Values (default first) | Meaning |
+| --- | --- | --- |
+| `profile` | `default`, `development` | `development` is the Devel build (a `-devel` version, the automation actions of the end-to-end tests) |
+| `tg_api_id`, `tg_api_hash` | the credentials of the build | [Telegram API credentials](https://my.telegram.org/) |
+| `tdlib-backend` | `pkg-config`, `local-tdlib`, `download-tdlib` | how TDLib is found: the system one, a prefix (`local-tdlib-path`) or a download at build time |
+| `local-tdlib-path` | a prefix | where TDLib is installed (with `local-tdlib`) |
+| `tdlib-static` | `false`, `true` | link TDLib statically |
+| `sticker-renderer` | `system`, `bundled` | the system libtlottie or tlottie built into the binary |
+
 ## Contribution
 
-Any type of participation is encouraged. If you want to translate, you can refer to [our weblate project](https://hosted.weblate.org/engage/paper-plane). But also design and art contributions are welcome. For this [our design repository](https://github.com/paper-plane-developers/paper-plane-designs) is the first place to go.
+Any type of participation is encouraged: bug reports and feature requests ([issues](https://github.com/vitlav/paper-plane/issues)), code, translations ([our weblate project](https://hosted.weblate.org/engage/paper-plane)), design and art ([the design repository](https://github.com/paper-plane-developers/paper-plane-designs)).
 
-If you want to contribute code, please keep your commits in the style of [conventional commits](https://www.conventionalcommits.org/en/v1.0.0). The only difference we make is that we capitalize the actual description after the colon ":" at the beginning of the sentence.
-
+How to propose a change, the style of the code and the commits, and how to run the tests are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Acknowledgment
+
+Paper Plane was created by the [Paper Plane developers](https://github.com/paper-plane-developers/paper-plane); the forks of [aleks-demin](https://github.com/aleks-demin/paper-plane) and [antono](https://github.com/antono/paper-plane) carried it on and their work is part of this line.
 
 The general code architecture was heavily inspired by [Fractal](https://gitlab.gnome.org/GNOME/fractal).
 
