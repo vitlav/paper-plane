@@ -21,6 +21,15 @@ leak:g_type_class_ref
 leak:g_type_add_interface_static
 leak:g_param_spec_
 
+# gtk4-rs (0.10 to 0.11 and its main branch as of 2026-11) leaks a reference
+# of every closure of a template callback: GtkBuilder expects a floating
+# closure from the create_closure() of the builder scope and only adds a
+# reference of its own, but the closures of glib-rs are never floating. It
+# also leaks the array of the parameters of every ClosureExpression
+# (gtk_closure_expression_new() takes the expressions, not the array).
+leak:builder_rust_scope
+leak:closure_expression17ClosureExpression
+
 # The GTK check of the templates builds one half-made instance of every
 # template class and leaks it on purpose (src/ui/tests.rs).
 leak:templates_build_without_warnings

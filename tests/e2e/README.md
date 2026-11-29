@@ -128,7 +128,9 @@ process is, so the code of Paper Plane and of the C libraries it calls
 (libvpx, TDLib, GTK) is checked.
 
 `tests/lsan.supp` suppresses the leaks of fontconfig, Pango, HarfBuzz, the
-GObject type system and the process-wide objects of GTK, each with the reason.
+GObject type system, the process-wide objects of GTK and two leaks of gtk4-rs
+(the closures of template callbacks and the parameters of closure
+expressions), each with the reason.
 The application leaves with `_exit()` (see `src/main.rs`), so leaks are only
 checked in the unit tests, not in the end-to-end ones.
 
