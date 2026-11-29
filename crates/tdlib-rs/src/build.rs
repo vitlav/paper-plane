@@ -8,7 +8,10 @@
 #[path = "local_tdlib.rs"]
 mod local_tdlib;
 
-#[cfg(all(feature = "static", any(feature = "download-tdlib", feature = "local-tdlib")))]
+#[cfg(all(
+    feature = "static",
+    any(feature = "download-tdlib", feature = "local-tdlib")
+))]
 #[path = "external_libs.rs"]
 mod external_libs;
 
@@ -60,8 +63,8 @@ fn copy_dir_all(
 ///
 /// If the OS or architecture is not supported, the function will panic.
 fn download_tdlib() {
-    let base_url = std::env::var("TDLIB_RS_DOWNLOAD_URL")
-        .unwrap_or_else(|_| DEFAULT_DOWNLOAD_URL.to_string());
+    let base_url =
+        std::env::var("TDLIB_RS_DOWNLOAD_URL").unwrap_or_else(|_| DEFAULT_DOWNLOAD_URL.to_string());
     let base_url = base_url.trim_end_matches('/');
     let url = format!(
         "{}/v{}/tdlib-{}-{}-{}.zip",
@@ -73,8 +76,8 @@ fn download_tdlib() {
     );
 
     let out_dir = std::env::var("OUT_DIR").unwrap();
-    let tdlib_dir = format!("{}/tdlib", &out_dir);
-    let zip_path = format!("{}.zip", &tdlib_dir);
+    let tdlib_dir = format!("{}/tdlib", out_dir);
+    let zip_path = format!("{}.zip", tdlib_dir);
 
     // Download a prebuilt tdlib archive using a blocking HTTP client.
     let response = ureq::get(&url).call();
@@ -87,7 +90,7 @@ fn download_tdlib() {
                 "Your OS or architecture may be unsupported.",
                 "Please try using the `pkg-config` or `local-tdlib` features.",
                 err,
-                &url
+                url
             )
         }
     };
@@ -284,6 +287,8 @@ fn generic_build(lib_path: Option<String>, lib_version: &str) {
             println!("cargo:rustc-link-lib=psapi");
             println!("cargo:rustc-link-lib=Normaliz");
             println!("cargo:rustc-link-lib=Crypt32");
+            // AcceptEx of td::ServerSocketFd
+            println!("cargo:rustc-link-lib=Mswsock");
         } else {
             panic!("Unsupported target OS: {target_os}");
         }
@@ -450,7 +455,7 @@ pub fn build_download_tdlib(dest_path: Option<String>) {
         download_tdlib();
         if let Some(dest_path) = &dest_path {
             let out_dir = std::env::var("OUT_DIR").unwrap();
-            let tdlib_dir = format!("{}/tdlib", &out_dir);
+            let tdlib_dir = format!("{}/tdlib", out_dir);
             copy_dir_all(
                 std::path::Path::new(&tdlib_dir),
                 std::path::Path::new(&dest_path),

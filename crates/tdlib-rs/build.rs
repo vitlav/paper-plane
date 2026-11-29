@@ -19,7 +19,10 @@ use tdlib_rs_parser::tl::Definition;
 #[path = "src/local_tdlib.rs"]
 mod local_tdlib;
 
-#[cfg(all(feature = "static", any(feature = "download-tdlib", feature = "local-tdlib")))]
+#[cfg(all(
+    feature = "static",
+    any(feature = "download-tdlib", feature = "local-tdlib")
+))]
 #[path = "src/external_libs.rs"]
 mod external_libs;
 
@@ -239,6 +242,8 @@ fn generic_build(lib_version: &str) {
             println!("cargo:rustc-link-lib=psapi");
             println!("cargo:rustc-link-lib=Normaliz");
             println!("cargo:rustc-link-lib=Crypt32");
+            // AcceptEx of td::ServerSocketFd
+            println!("cargo:rustc-link-lib=Mswsock");
             println!("cargo:rustc-link-lib=advapi32");
             println!("cargo:rustc-link-lib=user32");
         } else {
@@ -253,7 +258,8 @@ fn generic_build(lib_version: &str) {
 
 #[cfg(feature = "download-tdlib")]
 fn download_tdlib() {
-    let base_url = env::var("TDLIB_RS_DOWNLOAD_URL").unwrap_or_else(|_| DEFAULT_DOWNLOAD_URL.to_string());
+    let base_url =
+        env::var("TDLIB_RS_DOWNLOAD_URL").unwrap_or_else(|_| DEFAULT_DOWNLOAD_URL.to_string());
     let base_url = base_url.trim_end_matches('/');
     let url = format!(
         "{}/v{}/tdlib-{}-{}-{}.zip",
@@ -265,8 +271,8 @@ fn download_tdlib() {
     );
 
     let out_dir = env::var("OUT_DIR").unwrap();
-    let tdlib_dir = format!("{}/tdlib", &out_dir);
-    let zip_path = format!("{}.zip", &tdlib_dir);
+    let tdlib_dir = format!("{}/tdlib", out_dir);
+    let zip_path = format!("{}.zip", tdlib_dir);
 
     // Download a prebuilt tdlib archive using a blocking HTTP client.
     let response = ureq::get(&url).call();
@@ -279,7 +285,7 @@ fn download_tdlib() {
                 "Your OS or architecture may be unsupported.",
                 "Please try using the `pkg-config` or `local-tdlib` features.",
                 err,
-                &url
+                url
             )
         }
     };
@@ -365,11 +371,10 @@ fn main() -> std::io::Result<()> {
     let tl_schema: Option<String> = None;
     // The version and the schema of the TDLib in LOCAL_TDLIB_PATH
     #[cfg(feature = "local-tdlib")]
-    let local_info = local_tdlib::detect(Path::new(
-        &env::var("LOCAL_TDLIB_PATH").expect(
+    let local_info =
+        local_tdlib::detect(Path::new(&env::var("LOCAL_TDLIB_PATH").expect(
             "The LOCAL_TDLIB_PATH env variable must be set to the path of the tdlib folder",
-        ),
-    ));
+        )));
     #[cfg(feature = "local-tdlib")]
     let (tdjson_version, tl_schema) = (local_info.version, local_info.tl_schema);
     #[cfg(not(any(feature = "pkg-config", feature = "local-tdlib")))]
