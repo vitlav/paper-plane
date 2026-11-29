@@ -76,7 +76,15 @@ mod imp {
                     obj.queue_draw();
                 }
             ));
-            let animation = adw::TimedAnimation::new(&*obj, 0.0, 1.0, ANIMATION_DURATION, target);
+            // Not adw::TimedAnimation::new(), which leaks the animation (see
+            // the fade animation of MediaViewer).
+            let animation = adw::TimedAnimation::builder()
+                .widget(&*obj)
+                .value_from(0.0)
+                .value_to(1.0)
+                .duration(ANIMATION_DURATION)
+                .target(&target)
+                .build();
 
             animation.set_easing(adw::Easing::EaseOutQuart);
             animation.connect_done(clone!(
