@@ -19,6 +19,10 @@ use tdlib_rs_parser::tl::Definition;
 #[path = "src/local_tdlib.rs"]
 mod local_tdlib;
 
+#[cfg(all(feature = "static", any(feature = "download-tdlib", feature = "local-tdlib")))]
+#[path = "src/external_libs.rs"]
+mod external_libs;
+
 /// The default base URL of the releases with the prebuilt TDLib, overridden by `TDLIB_RS_DOWNLOAD_URL`.
 #[cfg(feature = "download-tdlib")]
 const DEFAULT_DOWNLOAD_URL: &str = "https://github.com/FedericoBruzzone/tdlib-rs/releases/download";
@@ -174,18 +178,7 @@ fn generic_build(lib_version: &str) {
     ];
 
     #[cfg(feature = "static")]
-    let static_libs_external = if target_os == "windows" {
-        ["libssl", "libcrypto", "zlib"]
-    } else {
-        ["ssl", "crypto", "z"]
-    };
-
-    #[cfg(feature = "static")]
-    let all_static_libs: Vec<String> = static_libs
-        .iter()
-        .map(|name| name.to_string())
-        .chain(static_libs_external.iter().map(|name| name.to_string()))
-        .collect();
+    let all_static_libs: Vec<String> = static_libs.iter().map(|name| name.to_string()).collect();
 
     #[cfg(feature = "static")]
     let missing_static_libs: Vec<String> = all_static_libs
@@ -231,11 +224,14 @@ fn generic_build(lib_version: &str) {
         println!("cargo:rustc-link-lib=static={link_name}");
     }
     #[cfg(feature = "static")]
+    external_libs::link(&target_os, &lib_dir);
+    #[cfg(feature = "static")]
     {
         // Link C++ standard library for static tdlib
         if target_os == "linux" || target_os == "macos" {
-            println!("cargo:rustc-link-lib=c++");
-            println!("cargo:rustc-link-lib=c++abi");
+            for name in external_libs::cxx_stdlib(&target_os, &lib_dir) {
+                println!("cargo:rustc-link-lib={name}");
+            }
         } else if target_os == "android" {
             println!("cargo:rustc-link-lib=static=c++_static");
         } else if target_os == "windows" {
@@ -325,6 +321,12 @@ fn download_tdlib() {
 }
 
 fn main() -> std::io::Result<()> {
+    // The build script of a crate uses only the `build` module: no API to generate and no tdjson
+    // to link, so that the build script does not need tdjson when it runs.
+    if cfg!(feature = "build-script") {
+        return Ok(());
+    }
+
     #[cfg(all(feature = "docs", feature = "pkg-config"))]
     compile_error!(
         "feature \"docs\" and feature \"pkg-config\" cannot be enabled at the same time"

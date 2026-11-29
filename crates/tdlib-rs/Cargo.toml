@@ -49,6 +49,7 @@ tdjson = "1.8.19"
 
 [features]
 bots-only-api = []
+build-script = []
 default = []
 docs = []
 download-tdlib = [
@@ -60,7 +61,7 @@ pkg-config = [
     "dep:system-deps",
     "dep:pkg-config",
 ]
-static = []
+static = ["dep:pkg-config"]
 
 [lib]
 name = "tdlib_rs"
@@ -85,6 +86,10 @@ version = "0.4"
 
 [dependencies.once_cell]
 version = "1"
+
+[dependencies.pkg-config]
+version = "0.3"
+optional = true
 
 [dependencies.serde]
 version = "1"

@@ -160,6 +160,29 @@ Use it together with `download-tdlib` or `local-tdlib`:
 tdlib-rs = { version = "...", features = ["download-tdlib", "static"] }
 ```
 
+Only TDLib (`libtd*.a`) is linked statically. OpenSSL and zlib are linked statically too when the TDLib prefix has
+`libssl.a`, `libcrypto.a` and `libz.a`; otherwise the shared libraries of the system are found with `pkg-config`
+(the packages `openssl` and `zlib`). The `TDLIB_RS_STATIC_DEPS` environment variable chooses the mode:
+`auto` (default), `static` (the static libraries of the prefix only) or `system` (the system libraries only).
+
+The C++ standard library of the static TDLib is found from the symbols in `libtdutils.a`: libc++ (`c++`, the one of
+the prebuilt TDLib) or libstdc++ (`stdc++`, TDLib built with GCC); the `TDLIB_RS_CXX_STDLIB` environment variable sets it.
+
+### build-script
+
+The build script of a crate that calls `tdlib_rs::build::build` is linked with `tdlib-rs`, which links `tdjson`,
+so the build script cannot run (nor can `cargo clippy`) without `LD_LIBRARY_PATH` set to the TDLib directory
+(`local-tdlib`, `pkg-config`). Enable the `build-script` feature of `tdlib-rs` in `[build-dependencies]` only:
+`tdlib-rs` is then built without the API and without linking `tdjson`, and has only the `build` module.
+
+```toml
+[dependencies]
+tdlib-rs = { version = "...", features = ["local-tdlib"] }
+
+[build-dependencies]
+tdlib-rs = { version = "...", features = ["local-tdlib", "build-script"] }
+```
+
 ### bots-only-api
 
 This feature enable the generation of the functions only used by Telegram bots.
