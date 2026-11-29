@@ -322,6 +322,19 @@ def test_survives_failing_view_messages(app):
     app.quit()
 
 
+def test_survives_failing_open_and_close_chat(app):
+    """TDLib rejects openChat and closeChat for a chat it no longer knows;
+    the result was unwrapped, so opening or leaving such a chat aborted."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    app.wait_for("the openChat request", lambda: app.requests("openChat"))
+    app.open_chat(1002)
+    app.wait_for("the closeChat request", lambda: app.requests("closeChat"))
+    time.sleep(1)
+    app.assert_alive()
+    app.quit()
+
+
 def test_survives_unsupported_auth_state(app):
     """TDLib asks for a login email address, which Paper Plane does not
     implement; it used to abort (unreachable!) and must keep running."""
@@ -994,6 +1007,7 @@ TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
     ("survives-failing-view-messages", "view-messages-fails.json", test_survives_failing_view_messages),
+    ("survives-failing-open-and-close-chat", "open-chat-fails.json", test_survives_failing_open_and_close_chat),
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),

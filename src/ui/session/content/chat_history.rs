@@ -1409,7 +1409,11 @@ where
         #[weak]
         chat,
         async move {
-            op(chat.id(), chat.session_().client_().id()).await.unwrap();
+            // TDLib rejects openChat and closeChat for a chat that it no
+            // longer knows (deleted, left), which is no reason to abort.
+            if let Err(e) = op(chat.id(), chat.session_().client_().id()).await {
+                log::warn!("Failed to open or close chat {}: {e:?}", chat.id());
+            }
         }
     ));
 }
