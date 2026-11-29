@@ -12,6 +12,7 @@ use gtk::glib::prelude::*;
 
 pub(crate) use self::client_manager_view::ClientManagerView;
 pub(crate) use self::client_view::ClientView;
+pub(crate) use self::components::skin_tone_of_fitzpatrick_type;
 pub(crate) use self::components::AnimatedBin;
 pub(crate) use self::components::Avatar;
 pub(crate) use self::components::AvatarMapMarker;

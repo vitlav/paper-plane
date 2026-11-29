@@ -111,7 +111,7 @@ fn show_sticker(
 ) {
     sticker.set_tooltip_text(Some(&data.emoji));
     // Custom emoji play once, a list of them looping costs a phone too much.
-    sticker.update_sticker(data, false, session);
+    sticker.update_sticker(data, false, None, session);
 }
 
 /// Checks of the reaction pictures that need GTK, see `ui::tests`.
