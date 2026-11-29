@@ -93,14 +93,15 @@ def _():
         return "build-aux/gtk-reversed-list.patch is still there"
 
 
-@check("flatpak builds TDLib from source, found with pkg-config")
+@check("flatpak builds TDLib from source and links it")
 def _():
     names = [m.get("name") for m in modules(manifest())]
     if "tdlib" not in names:
         return f"no tdlib module in {names}"
     app = manifest()["modules"][-1]
-    if "-Dtdlib-backend=pkg-config" not in app.get("config-opts", []):
-        return "the app is not built with -Dtdlib-backend=pkg-config"
+    opts = app.get("config-opts", [])
+    if "-Dtdlib-backend=local-tdlib" not in opts or "-Dlocal-tdlib-path=/app" not in opts:
+        return "the app is not built with -Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=/app"
 
 
 @check("flatpak builds tlottie into the app, no rlottie")
