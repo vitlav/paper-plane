@@ -70,12 +70,7 @@ cargo_options += cargo_features
 
 cargo_env = [ 'CARGO_HOME=' + meson.project_build_root() / 'cargo-home' ]
 if get_option('tdlib-backend') == 'local-tdlib'
-  # The build script of the application uses tdlib-rs, which links the
-  # libtdjson of the prefix, so it needs to find it when it runs.
-  cargo_env += [
-    'LOCAL_TDLIB_PATH=' + local_tdlib_path,
-    'LD_LIBRARY_PATH=' + local_tdlib_path / 'lib',
-  ]
+  cargo_env += [ 'LOCAL_TDLIB_PATH=' + local_tdlib_path ]
 endif
 
 custom_target(

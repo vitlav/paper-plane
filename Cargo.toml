@@ -52,7 +52,9 @@ temp-dir = "0.1"
 thiserror = "2"
 
 [build-dependencies]
-tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
+# Only the build module, which the build script calls: without the API and
+# without linking tdjson, so the build script runs without LD_LIBRARY_PATH.
+tdlib = { version = "1.5", package = "tdlib-rs", default-features = false, features = ["build-script"] }
 
 [workspace]
 
