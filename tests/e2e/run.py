@@ -126,13 +126,15 @@ class App:
         path.unlink(missing_ok=True)
         self.action("auto-state")
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
-        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": []}
+        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {}}
         for line in text.splitlines():
             fields = line.split("\t")
             if fields[0] == "message":
                 state["messages"].append((int(fields[1]), fields[2]))
             elif fields[0] in ("reactions", "can-edit"):
                 state[fields[0]][int(fields[1])] = fields[2]
+            elif fields[0] == "animation":
+                state["animations"][int(fields[1])] = fields[2]
             elif fields[0] == "reply":
                 state["reply"].append(fields[1])
             elif fields[0] == "search":
@@ -439,6 +441,26 @@ def test_media_replies_reactions_and_permissions(app):
     app.action("auto-message-menu", "int64 3")
     app.wait_for("the menu with its reactions", lambda: (app.out / "message-menu.png").exists())
     assert app.requests("getMessageAvailableReactions")[-1]["request"]["message_id"] == 3
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_animated_emoji_have_skin_tones(app):
+    """A single emoji with a skin tone modifier is the animation of the emoji
+    without it, which TDLib sends with the Fitzpatrick type of the modifier
+    (animatedEmoji.fitzpatrick_type); it is drawn with that skin tone, as
+    Telegram Desktop does."""
+    app.wait_until_logged_in()
+    app.open_chat(1004)
+    app.wait_for(
+        "the animations of the three emoji",
+        lambda: len(app.state()["animations"]) == 3,
+    )
+    assert app.state()["animations"] == {1: "none", 2: "Type6", 3: "Type3"}
+    stickers = {r["request"]["file_id"] for r in app.requests("downloadFile")}
+    assert len(stickers) == 3, stickers
+    app.screenshot("animated-emoji")
 
     app.quit()
     app.assert_all_requests_supported()
@@ -1027,6 +1049,7 @@ TESTS = [
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
+    ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),

@@ -1030,6 +1030,13 @@ impl ChatHistory {
             self.set_highlighted_message_id(0);
         }
 
+        // A scroll to the bottom of the previous history that has not
+        // reached it yet is over: the scroll handler, which ends it, ignores
+        // the scrolls while loading, and the growing rows of this history
+        // would otherwise keep scrolling it to the bottom, away from the
+        // message it is opened at.
+        imp.is_auto_scrolling.set(false);
+
         // Claim the loading flag synchronously, so that the scroll handler
         // can't start a concurrent load before the initial fill below had
         // a chance to run.

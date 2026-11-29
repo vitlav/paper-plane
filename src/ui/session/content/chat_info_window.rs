@@ -3,13 +3,12 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
-use glib::subclass::Signal;
-
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gettextrs::gettext;
 use glib::clone;
 use glib::closure;
+use glib::subclass::Signal;
 use gtk::gdk;
 use gtk::glib;
 use gtk::CompositeTemplate;

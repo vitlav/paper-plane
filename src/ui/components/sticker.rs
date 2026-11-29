@@ -34,6 +34,8 @@ mod imp {
     #[properties(wrapper_type = super::Sticker)]
     pub(crate) struct Sticker {
         pub(super) file_id: Cell<i32>,
+        /// The skin tone an animated sticker is drawn with.
+        pub(super) skin_tone: Cell<Option<rlt::SkinTone>>,
         pub(super) aspect_ratio: Cell<f64>,
         pub(super) child: RefCell<Option<gtk::Widget>>,
         /// The sticker to download when the widget is shown, so that stickers
@@ -127,17 +129,36 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// The skin tone of an animated emoji from its `fitzpatrick_type`: TDLib
+/// sends the sticker of the emoji without the modifier and the Fitzpatrick
+/// type of the modifier (2..6) when there is no sticker of its own for the
+/// emoji with the modifier, and 0 otherwise.
+pub(crate) fn skin_tone_of_fitzpatrick_type(fitzpatrick_type: i32) -> Option<rlt::SkinTone> {
+    match fitzpatrick_type {
+        1 | 2 => Some(rlt::SkinTone::Type12),
+        3 => Some(rlt::SkinTone::Type3),
+        4 => Some(rlt::SkinTone::Type4),
+        5 => Some(rlt::SkinTone::Type5),
+        6 => Some(rlt::SkinTone::Type6),
+        _ => None,
+    }
+}
+
 impl Sticker {
+    /// Shows the sticker; an animated (TGS) one is drawn with the skin tone,
+    /// see [`skin_tone_of_fitzpatrick_type`].
     pub(crate) fn update_sticker(
         &self,
         sticker: tdlib::types::Sticker,
         looped: bool,
+        skin_tone: Option<rlt::SkinTone>,
         session: model::ClientStateSession,
     ) {
         let imp = self.imp();
 
         let file_id = sticker.sticker.id;
-        if self.imp().file_id.replace(file_id) == file_id {
+        let same_file = imp.file_id.replace(file_id) == file_id;
+        if imp.skin_tone.replace(skin_tone) == skin_tone && same_file {
             return;
         }
 
@@ -264,7 +285,10 @@ impl Sticker {
     ) {
         let widget: gtk::Widget = match format {
             tdlib::enums::StickerFormat::Tgs => {
+                // Set before the animation is loaded (from an idle callback),
+                // so that the file is parsed once.
                 let animation = rlt::Animation::from_filename(&path);
+                animation.set_skin_tone(self.imp().skin_tone.get());
                 animation.set_loop(looped);
                 animation.use_cache(looped);
                 animation.play();
@@ -365,8 +389,8 @@ impl Sticker {
     }
 }
 
-/// Checks of WebM stickers in the sticker widget (6a1fc081) that need GTK,
-/// see `ui::tests`.
+/// Checks of WebM stickers (6a1fc081) and skin tones of animated emoji in
+/// the sticker widget that need GTK, see `ui::tests`.
 #[cfg(test)]
 pub(crate) fn gtk_check() {
     use std::time::Duration;
@@ -383,7 +407,7 @@ pub(crate) fn gtk_check() {
             .to_string_lossy()
             .into_owned()
     };
-    let sticker = |id: i32, path: String, completed: bool| {
+    let sticker_of = |id: i32, path: String, completed: bool, format| {
         let mut sticker_file = file(id);
         sticker_file.local.path = path;
         sticker_file.local.is_downloading_completed = completed;
@@ -393,7 +417,7 @@ pub(crate) fn gtk_check() {
             width: 512,
             height: 512,
             emoji: "🙂".to_owned(),
-            format: tdlib::enums::StickerFormat::Webm,
+            format,
             full_type: tdlib::enums::StickerFullType::Regular(
                 tdlib::types::StickerFullTypeRegular {
                     premium_animation: None,
@@ -402,6 +426,9 @@ pub(crate) fn gtk_check() {
             thumbnail: None,
             sticker: sticker_file,
         }
+    };
+    let sticker = |id: i32, path: String, completed: bool| {
+        sticker_of(id, path, completed, tdlib::enums::StickerFormat::Webm)
     };
 
     isolated(|| {
@@ -421,6 +448,7 @@ pub(crate) fn gtk_check() {
         widget.update_sticker(
             sticker(1, fixture("vp9-alpha.webm"), true),
             true,
+            None,
             session.clone(),
         );
         iterate_until(&|| widget.first_child().is_some());
@@ -432,8 +460,68 @@ pub(crate) fn gtk_check() {
         // A sticker that is not downloaded yet waits until it is shown
         // (78359245): nothing is requested while the widget is not mapped.
         let widget: Sticker = glib::Object::new();
-        widget.update_sticker(sticker(2, String::new(), false), true, session.clone());
+        widget.update_sticker(
+            sticker(2, String::new(), false),
+            true,
+            None,
+            session.clone(),
+        );
         assert!(widget.imp().pending_download.borrow().is_some());
         assert!(widget.first_child().is_none());
+
+        eprintln!("skin tones of animated emoji in the sticker widget");
+
+        // An animated emoji with a skin tone modifier is the sticker of the
+        // emoji without it drawn with the skin tone; the same sticker without
+        // a skin tone is loaded again.
+        let emoji = || {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/e2e/fake-tdjson/data/emoji.json")
+                .to_string_lossy()
+                .into_owned();
+            sticker_of(3, path, true, tdlib::enums::StickerFormat::Tgs)
+        };
+        let skin_tone = |widget: &Sticker| {
+            widget
+                .first_child()
+                .and_downcast::<rlt::Animation>()
+                .map(|animation| animation.skin_tone())
+        };
+        let widget: Sticker = glib::Object::new();
+        widget.update_sticker(
+            emoji(),
+            false,
+            skin_tone_of_fitzpatrick_type(6),
+            session.clone(),
+        );
+        iterate_until(&|| widget.first_child().is_some());
+        assert_eq!(skin_tone(&widget), Some(Some(rlt::SkinTone::Type6)));
+        widget.update_sticker(emoji(), false, None, session.clone());
+        iterate_until(&|| skin_tone(&widget) == Some(None));
+        assert_eq!(skin_tone(&widget), Some(None));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitzpatrick_types_are_skin_tones() {
+        // animatedEmoji.fitzpatrick_type: 0 without a modifier (or with a
+        // sticker of its own), 2..6 for U+1F3FB..U+1F3FF.
+        assert_eq!(skin_tone_of_fitzpatrick_type(0), None);
+        for (fitzpatrick_type, modifier) in (2..=6).zip('\u{1F3FB}'..='\u{1F3FF}') {
+            assert_eq!(
+                skin_tone_of_fitzpatrick_type(fitzpatrick_type),
+                rlt::SkinTone::from_modifier(modifier)
+            );
+            assert!(skin_tone_of_fitzpatrick_type(fitzpatrick_type).is_some());
+        }
+        assert_eq!(
+            skin_tone_of_fitzpatrick_type(1),
+            Some(rlt::SkinTone::Type12)
+        );
+        assert_eq!(skin_tone_of_fitzpatrick_type(7), None);
+    }
 }

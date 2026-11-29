@@ -263,7 +263,10 @@ pub(crate) fn gtk_check() {
             .find_map(|child| child.downcast::<ui::ReactionsChooser>().ok())
             .expect("the picker of all reactions");
         assert_eq!(chooser.pointing_to(), menu.pointing_to());
-        assert_eq!((chooser.pointing_to().1.x(), chooser.pointing_to().1.y()), (13, 7));
+        assert_eq!(
+            (chooser.pointing_to().1.x(), chooser.pointing_to().1.y()),
+            (13, 7)
+        );
         chooser.unparent();
         menu.unparent();
         window.destroy();

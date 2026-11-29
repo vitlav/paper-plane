@@ -93,6 +93,10 @@ pub struct MessageSpec {
     /// A voice note of this many seconds (with `text` as its caption).
     #[serde(default)]
     pub voice: Option<i32>,
+    /// An animated emoji (`text` is the emoji), as TDLib sends a message of
+    /// a single emoji.
+    #[serde(default)]
+    pub animated_emoji: bool,
     /// The message of the same chat that this one replies to.
     #[serde(default)]
     pub reply_to: Option<i64>,
@@ -613,6 +617,51 @@ pub fn available_reactions() -> types::AvailableReactions {
         are_tags: false,
         unavailability_reason: None,
     }
+}
+
+/// The Fitzpatrick type (2..6) of the skin tone modifier an emoji ends
+/// with, 0 without one, as `get_fitzpatrick_modifier()` of TDLib finds it.
+pub fn fitzpatrick_type(emoji: &str) -> i32 {
+    match emoji.trim_end_matches('\u{FE0F}').chars().next_back() {
+        Some(modifier @ '\u{1F3FB}'..='\u{1F3FF}') => modifier as i32 - 0x1F3FB + 2,
+        _ => 0,
+    }
+}
+
+/// A message of a single emoji. The fake has no stickers for the skin tones,
+/// so, as TDLib does then, the sticker is the one of the emoji without the
+/// modifier, and the modifier is in `fitzpatrick_type`.
+pub fn animated_emoji_content(file_id: i32, size: i64, emoji: &str) -> enums::MessageContent {
+    let fitzpatrick_type = fitzpatrick_type(emoji);
+    let base = if fitzpatrick_type == 0 {
+        emoji
+    } else {
+        let emoji = emoji.trim_end_matches('\u{FE0F}');
+        &emoji[..emoji.len() - '\u{1F3FB}'.len_utf8()]
+    };
+    enums::MessageContent::MessageAnimatedEmoji(types::MessageAnimatedEmoji {
+        animated_emoji: types::AnimatedEmoji {
+            sticker: Some(types::Sticker {
+                id: file_id.into(),
+                set_id: 1,
+                width: 512,
+                height: 512,
+                emoji: base.to_owned(),
+                format: enums::StickerFormat::Tgs,
+                full_type: enums::StickerFullType::Regular(types::StickerFullTypeRegular {
+                    premium_animation: None,
+                }),
+                thumbnail: None,
+                sticker: file(file_id, None, size),
+            }),
+            sticker_width: 512,
+            sticker_height: 512,
+            fitzpatrick_type,
+            sound: None,
+            is_regular_emoji: true,
+        },
+        emoji: emoji.to_owned(),
+    })
 }
 
 pub fn voice_note_content(file_id: i32, duration: i32, caption: &str) -> enums::MessageContent {

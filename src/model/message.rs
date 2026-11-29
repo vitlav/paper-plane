@@ -450,8 +450,9 @@ pub(crate) fn reaction_type_from_key(key: &str) -> tdlib::enums::ReactionType {
 
 #[cfg(test)]
 mod reaction_tests {
-    use super::*;
     use tdlib::enums::ReactionType;
+
+    use super::*;
 
     fn emoji(emoji: &str) -> ReactionType {
         ReactionType::Emoji(tdlib::types::ReactionTypeEmoji {

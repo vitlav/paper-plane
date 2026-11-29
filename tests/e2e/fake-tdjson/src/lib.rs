@@ -66,8 +66,11 @@ pub struct Engine {
     files_dir: std::path::PathBuf,
 }
 
-/// The photo every downloaded file is.
+/// The photo every downloaded file is, but stickers.
 const PHOTO: &[u8] = include_bytes!("../data/photo.png");
+/// The animation of every animated emoji: a skin colored circle with a
+/// `fitz` table, as in the animated emoji of Telegram.
+const EMOJI: &[u8] = include_bytes!("../data/emoji.json");
 
 impl Engine {
     pub fn new(scenario: Scenario, log: Option<std::fs::File>) -> Self {
@@ -85,6 +88,7 @@ impl Engine {
                 photo: false,
                 document: None,
                 voice: None,
+                animated_emoji: false,
                 reply_to: None,
                 reactions: vec![],
             });
@@ -122,6 +126,9 @@ impl Engine {
                         message.content = scenario::document_content(file_id, name, &m.text);
                     } else if let Some(duration) = m.voice {
                         message.content = scenario::voice_note_content(file_id, duration, &m.text);
+                    } else if m.animated_emoji {
+                        message.content =
+                            scenario::animated_emoji_content(file_id, EMOJI.len() as i64, &m.text);
                     } else if let enums::MessageContent::MessageText(data) = &mut message.content {
                         data.text.entities = scenario::url_entities(&m.text);
                     }
@@ -567,15 +574,20 @@ impl Engine {
             ),
             "downloadFile" => {
                 let id = request["file_id"].as_i64().unwrap_or_default() as i32;
-                let path = self.files_dir.join(format!("{id}.png"));
+                let (name, data) = if self.is_sticker_file(id) {
+                    (format!("{id}.json"), EMOJI)
+                } else {
+                    (format!("{id}.png"), PHOTO)
+                };
+                let path = self.files_dir.join(name);
                 if std::fs::create_dir_all(&self.files_dir)
-                    .and_then(|_| std::fs::write(&path, PHOTO))
+                    .and_then(|_| std::fs::write(&path, data))
                     .is_err()
                 {
                     self.error(client_id, extra, 500, "fake-tdjson cannot write the file");
                     return true;
                 }
-                let file = scenario::file(id, path.to_str(), PHOTO.len() as i64);
+                let file = scenario::file(id, path.to_str(), data.len() as i64);
                 self.emit(client_id, enums::File::File(file.clone()), extra);
                 self.update(client_id, enums::Update::File(types::UpdateFile { file }));
             }
@@ -678,6 +690,19 @@ impl Engine {
     /// The messages of a chat like `getChatHistory`: from `from` (the newest
     /// when 0) toward older ones, shifted by `offset` (negative for newer
     /// ones), newest first.
+    /// Whether the file is the sticker of an animated emoji of a message.
+    fn is_sticker_file(&self, file_id: i32) -> bool {
+        self.messages
+            .values()
+            .flat_map(|chat| chat.values())
+            .any(|message| match &message.content {
+                enums::MessageContent::MessageAnimatedEmoji(data) => {
+                    data.animated_emoji.sticker.as_ref().map(|s| s.sticker.id) == Some(file_id)
+                }
+                _ => false,
+            })
+    }
+
     fn history(&self, chat_id: i64, from: i64, offset: i64, limit: usize) -> Vec<types::Message> {
         let Some(messages) = self.messages.get(&chat_id) else {
             return vec![];
@@ -711,7 +736,7 @@ impl Engine {
             .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
             .unwrap_or_default();
 
-        let mut pendings = vec![];
+        let mut copies = vec![];
         for id in ids {
             let Some(original) = self.messages[&from_chat_id].get(&id).cloned() else {
                 continue;
@@ -753,15 +778,15 @@ impl Engine {
             let mut sent = copy;
             sent.id = sent_id;
             sent.sending_state = None;
-            pendings.push((pending, sent, pending_id));
+            copies.push((pending, sent, pending_id));
         }
 
         let messages = types::Messages {
-            total_count: pendings.len() as i32,
-            messages: pendings.iter().map(|(p, _, _)| Some(p.clone())).collect(),
+            total_count: copies.len() as i32,
+            messages: copies.iter().map(|(p, _, _)| Some(p.clone())).collect(),
         };
         self.emit(client_id, enums::Messages::Messages(messages), extra);
-        for (pending, sent, pending_id) in pendings {
+        for (pending, sent, pending_id) in copies {
             self.update(
                 client_id,
                 enums::Update::NewMessage(types::UpdateNewMessage { message: pending }),
@@ -1073,5 +1098,23 @@ mod tests {
         let out = drain(&mut e);
         assert_eq!(out.last().unwrap()["@type"], "error");
         assert_eq!(out.last().unwrap()["@extra"], 7);
+    }
+
+    #[test]
+    fn animated_emoji_with_a_skin_tone() {
+        // As TDLib: the sticker of the emoji without the modifier and the
+        // Fitzpatrick type of the modifier.
+        assert_eq!(scenario::fitzpatrick_type("👋"), 0);
+        assert_eq!(scenario::fitzpatrick_type("👋🏻"), 2);
+        assert_eq!(scenario::fitzpatrick_type("👋🏿"), 6);
+        assert_eq!(scenario::fitzpatrick_type("👍🏽\u{FE0F}"), 4);
+        let enums::MessageContent::MessageAnimatedEmoji(data) =
+            scenario::animated_emoji_content(5, 10, "👋🏿")
+        else {
+            panic!("not an animated emoji");
+        };
+        assert_eq!(data.emoji, "👋🏿");
+        assert_eq!(data.animated_emoji.fitzpatrick_type, 6);
+        assert_eq!(data.animated_emoji.sticker.unwrap().emoji, "👋");
     }
 }

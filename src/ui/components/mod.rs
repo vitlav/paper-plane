@@ -30,6 +30,7 @@ pub(crate) use self::message_entry::MessageEntry;
 pub(crate) use self::phone_number_input::PhoneNumberInput;
 pub(crate) use self::scale_revealer::ScaleRevealer;
 pub(crate) use self::snow::Snow;
+pub(crate) use self::sticker::skin_tone_of_fitzpatrick_type;
 pub(crate) use self::sticker::Sticker;
 pub(crate) use self::waveform::Waveform;
 pub(crate) use self::webm_animation::WebmAnimation;

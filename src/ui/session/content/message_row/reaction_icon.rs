@@ -48,11 +48,7 @@ fn emoji_label(text: &str) -> gtk::Widget {
         .upcast()
 }
 
-fn custom_emoji(
-    id: i64,
-    session: Option<model::ClientStateSession>,
-    size: i32,
-) -> gtk::Widget {
+fn custom_emoji(id: i64, session: Option<model::ClientStateSession>, size: i32) -> gtk::Widget {
     // A box of a fixed size, so that the chip does not grow when the sticker
     // arrives.
     let frame = gtk::Box::builder()
@@ -81,9 +77,7 @@ fn custom_emoji(
     let Some(client_id) = session.client().map(|client| client.id()) else {
         return frame.upcast();
     };
-    if let Some(cached) =
-        CUSTOM_EMOJI.with(|cache| cache.borrow().get(&(client_id, id)).cloned())
-    {
+    if let Some(cached) = CUSTOM_EMOJI.with(|cache| cache.borrow().get(&(client_id, id)).cloned()) {
         show_sticker(&sticker, cached, session);
         return frame.upcast();
     }
@@ -98,9 +92,8 @@ fn custom_emoji(
                         log::debug!("Custom emoji {id} not found");
                         return;
                     };
-                    CUSTOM_EMOJI.with(|cache| {
-                        cache.borrow_mut().insert((client_id, id), found.clone())
-                    });
+                    CUSTOM_EMOJI
+                        .with(|cache| cache.borrow_mut().insert((client_id, id), found.clone()));
                     show_sticker(&sticker, found, session);
                 }
                 Err(e) => log::debug!("Error getting custom emoji {id}: {e:?}"),
@@ -118,7 +111,7 @@ fn show_sticker(
 ) {
     sticker.set_tooltip_text(Some(&data.emoji));
     // Custom emoji play once, a list of them looping costs a phone too much.
-    sticker.update_sticker(data, false, session);
+    sticker.update_sticker(data, false, None, session);
 }
 
 /// Checks of the reaction pictures that need GTK, see `ui::tests`.
@@ -180,7 +173,11 @@ pub(crate) fn gtk_check() {
 
         // The sticker of another account is not used: its file is unknown here.
         cached(1);
-        let custom = new(&model::reaction_type_from_key("[ce137]"), Some(session.clone()), 32);
+        let custom = new(
+            &model::reaction_type_from_key("[ce137]"),
+            Some(session.clone()),
+            32,
+        );
         let sticker = custom.first_child().and_downcast::<ui::Sticker>().unwrap();
         assert_eq!(sticker.tooltip_text(), None);
 

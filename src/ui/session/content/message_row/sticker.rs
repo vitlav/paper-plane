@@ -128,10 +128,10 @@ impl ui::MessageBaseExt for MessageSticker {
             }
         }
 
-        let (sticker, looped, is_emoji) = match message.content().0 {
+        let (sticker, looped, skin_tone, is_emoji) = match message.content().0 {
             tdlib::enums::MessageContent::MessageSticker(data) => {
                 let sticker = data.sticker;
-                (sticker, true, false)
+                (sticker, true, None, false)
             }
             tdlib::enums::MessageContent::MessageAnimatedEmoji(data) => {
                 let sticker = data.animated_emoji.sticker.unwrap();
@@ -139,7 +139,9 @@ impl ui::MessageBaseExt for MessageSticker {
                     sticker.full_type,
                     tdlib::enums::StickerFullType::CustomEmoji(_)
                 );
-                (sticker, looped, true)
+                let skin_tone =
+                    ui::skin_tone_of_fitzpatrick_type(data.animated_emoji.fitzpatrick_type);
+                (sticker, looped, skin_tone, true)
             }
             _ => unreachable!(),
         };
@@ -162,7 +164,7 @@ impl ui::MessageBaseExt for MessageSticker {
         imp.sticker.set_margin_bottom(margin_bottom);
 
         imp.sticker
-            .update_sticker(sticker, looped, message.chat_().session_());
+            .update_sticker(sticker, looped, skin_tone, message.chat_().session_());
 
         self.notify("message");
     }
