@@ -259,15 +259,12 @@ impl ClientManager {
                     group.added_notifications.len(),
                     group.removed_notification_ids.len()
                 );
-                let session = client
-                    .state()
-                    .and_downcast::<model::ClientStateSession>()
-                    .unwrap();
-
-                self.emit_by_name::<()>(
-                    "update-notification-group",
-                    &[&model::BoxedUpdateNotificationGroup(group), &session],
-                );
+                if let Some((group, session)) = notification_session(&client, group) {
+                    self.emit_by_name::<()>(
+                        "update-notification-group",
+                        &[&model::BoxedUpdateNotificationGroup(group), &session],
+                    );
+                }
             } else {
                 if matches!(
                     &update,
@@ -457,6 +454,33 @@ fn sessions_of_dc(
         .collect()
 }
 
+/// The session that a notification group of `client` is shown for.
+///
+/// The session only exists once the reply to `getMe` that follows
+/// `authorizationStateReady` arrives, and TDLib may send notification groups
+/// before that reply (the updates are handled before the replies). Until then
+/// the group is queued with the other updates of the client, which hands it
+/// back when its session is created.
+fn notification_session(
+    client: &model::Client,
+    group: tdlib::types::UpdateNotificationGroup,
+) -> Option<(
+    tdlib::types::UpdateNotificationGroup,
+    model::ClientStateSession,
+)> {
+    match client.state().and_downcast::<model::ClientStateSession>() {
+        Some(session) => Some((group, session)),
+        None => {
+            client
+                .imp()
+                .queued_updates
+                .borrow_mut()
+                .push_back(tdlib::enums::Update::NotificationGroup(group));
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use glib::clone;
@@ -572,6 +596,40 @@ mod tests {
                 context.iteration(true);
             }
             assert_eq!(*received.borrow(), Some(7));
+        });
+    }
+
+    fn notification_group() -> tdlib::types::UpdateNotificationGroup {
+        tdlib::types::UpdateNotificationGroup {
+            notification_group_id: 1,
+            r#type: tdlib::enums::NotificationGroupType::Messages,
+            chat_id: 42,
+            notification_settings_chat_id: 42,
+            notification_sound_id: 0,
+            total_count: 1,
+            added_notifications: vec![],
+            removed_notification_ids: vec![],
+        }
+    }
+
+    /// A notification group that arrives before the session of its client
+    /// exists is queued (the state was unwrapped as a session, which panicked
+    /// between authorizationStateReady and the reply to getMe).
+    #[test]
+    fn notification_groups_wait_for_the_session() {
+        model::test_support::isolated(|| {
+            let client = model::test_support::client();
+            assert!(notification_session(&client, notification_group()).is_none());
+            assert!(matches!(
+                client.imp().queued_updates.borrow().front(),
+                Some(tdlib::enums::Update::NotificationGroup(_))
+            ));
+
+            let session = model::test_support::session();
+            let client = session.client_();
+            client.set_state(session.clone().upcast());
+            let (_, for_session) = notification_session(&client, notification_group()).unwrap();
+            assert_eq!(for_session, session);
         });
     }
 
