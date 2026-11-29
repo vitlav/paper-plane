@@ -273,8 +273,19 @@ impl Client {
                         #[weak(rename_to = obj)]
                         self,
                         async move {
-                            let tdlib::enums::User::User(me) =
-                                tdlib::functions::get_me(obj.id()).await.unwrap();
+                            let me = match tdlib::functions::get_me(obj.id()).await {
+                                Ok(tdlib::enums::User::User(me)) => me,
+                                Err(e) => {
+                                    // The client stays at the login state;
+                                    // the next authorizationStateReady (a
+                                    // restart) tries again.
+                                    log::error!(
+                                        "Failed to get the user of client {}: {e:?}",
+                                        obj.id()
+                                    );
+                                    return;
+                                }
+                            };
 
                             let state = model::ClientStateSession::new(&obj, me);
                             while let Some(update) =

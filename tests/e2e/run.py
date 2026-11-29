@@ -335,6 +335,17 @@ def test_survives_failing_open_and_close_chat(app):
     app.quit()
 
 
+def test_survives_failing_get_me(app):
+    """TDLib rejects getMe after authorizationStateReady; its result was
+    unwrapped, so the application aborted right after the start."""
+    app.wait_for("the application on the bus", app._registered)
+    app.wait_for("the getMe request", lambda: app.requests("getMe"))
+    time.sleep(1)
+    app.assert_alive()
+    assert app.state().get("client-state", [""])[0] != "ClientStateSession"
+    app.quit()
+
+
 def test_survives_unsupported_auth_state(app):
     """TDLib asks for a login email address, which Paper Plane does not
     implement; it used to abort (unreachable!) and must keep running."""
@@ -1008,6 +1019,7 @@ TESTS = [
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
     ("survives-failing-view-messages", "view-messages-fails.json", test_survives_failing_view_messages),
     ("survives-failing-open-and-close-chat", "open-chat-fails.json", test_survives_failing_open_and_close_chat),
+    ("survives-failing-get-me", "get-me-fails.json", test_survives_failing_get_me),
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
