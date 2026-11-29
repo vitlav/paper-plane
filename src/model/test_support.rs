@@ -291,6 +291,8 @@ fn add_chat_of_type(
         pending_join_requests: None,
         reply_markup_message_id: 0,
         draft_message: None,
+        #[cfg(tdlib_1_8_71)]
+        text_composition_parameters: None,
         client_data: String::new(),
     };
 

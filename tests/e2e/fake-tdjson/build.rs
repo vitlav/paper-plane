@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=TDLIB_RS_TL_FILE");
     println!("cargo:rerun-if-env-changed=FAKE_TDJSON_SONAME_VERSION");
     println!("cargo::rustc-check-cfg=cfg(tdlib_1_8_69)");
+    println!("cargo::rustc-check-cfg=cfg(tdlib_1_8_71)");
 
     let schema_version = std::env::var("TDLIB_RS_TL_FILE").ok().and_then(|file| {
         file.rsplit_once("api_")
@@ -28,5 +29,8 @@ fn main() {
         .collect();
     if parsed >= vec![1, 8, 69] {
         println!("cargo::rustc-cfg=tdlib_1_8_69");
+    }
+    if parsed >= vec![1, 8, 71] {
+        println!("cargo::rustc-cfg=tdlib_1_8_71");
     }
 }

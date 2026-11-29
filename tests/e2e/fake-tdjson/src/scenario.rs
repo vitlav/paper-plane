@@ -268,6 +268,8 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         pending_join_requests: None,
         reply_markup_message_id: 0,
         draft_message: None,
+        #[cfg(tdlib_1_8_71)]
+        text_composition_parameters: None,
         client_data: String::new(),
     }
 }
@@ -543,6 +545,8 @@ pub fn channel(person: &Person) -> (types::Supergroup, types::Chat) {
         verification_status: None,
         has_direct_messages_group: false,
         has_forum_tabs: false,
+        #[cfg(tdlib_1_8_71)]
+        has_forum_sidebar: false,
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,
