@@ -630,6 +630,10 @@ mod tests {
             client.set_state(session.clone().upcast());
             let (_, for_session) = notification_session(&client, notification_group()).unwrap();
             assert_eq!(for_session, session);
+
+            // The client owns its state now: the reference of the test session
+            // to its client would be a cycle, never freed.
+            drop(unsafe { session.steal_data::<model::Client>("test-client") });
         });
     }
 
