@@ -9,7 +9,6 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 use gio::subclass::prelude::*;
-use glib::clone;
 use glib::subclass::Signal;
 use gtk::gio;
 use gtk::glib;
@@ -331,27 +330,53 @@ impl ClientManager {
     }
 
     fn start_tdlib_thread(&self) {
-        let (sender, receiver) = async_channel::unbounded();
-        glib::spawn_future_local(clone!(
-            #[weak(rename_to = obj)]
-            self,
-            async move {
-                while let Ok((update, client_id)) = receiver.recv().await {
-                    obj.handle_update(update, client_id);
-                }
-            }
-        ));
-
-        thread::spawn(move || loop {
-            if let Some((update, client_id)) = tdlib::receive() {
-                glib::spawn_future(clone!(
-                    #[strong]
-                    sender,
-                    async move { _ = sender.send((update, client_id)).await }
-                ));
+        let obj = self.downgrade();
+        dispatch_updates(tdlib::receive, move |(update, client_id)| {
+            if let Some(obj) = obj.upgrade() {
+                obj.handle_update(update, client_id);
             }
         });
     }
+}
+
+/// Calls `receive` in a thread of its own and hands what it returns to
+/// `handle` on the thread-default main context, in the order received, ahead
+/// of the futures that wait for the replies of requests.
+///
+/// TDLib sends the updates about an object before any reply that names it
+/// (`updateNewChat`, `updateSupergroup`, `updateSecretChat`, `updateUser`
+/// before a search result or a history with that chat or user). The thread
+/// resolves a reply directly (`tdlib::receive` wakes the future of the
+/// request), so the updates received before the reply have to be handled
+/// before that future runs again: they are queued in order and handled by a
+/// task of a higher priority than the default one of the request futures,
+/// which the main loop dispatches first.
+fn dispatch_updates<U: Send + 'static>(
+    mut receive: impl FnMut() -> Option<U> + Send + 'static,
+    handle: impl Fn(U) + 'static,
+) {
+    // The updates are boxed: an update is tens of kilobytes, and the channel
+    // allocates its blocks of slots on the stack of the sender first, which
+    // overflows the stack of the thread.
+    let (sender, receiver) = async_channel::unbounded::<Box<U>>();
+    glib::MainContext::ref_thread_default().spawn_local_with_priority(
+        glib::Priority::HIGH,
+        async move {
+            while let Ok(update) = receiver.recv().await {
+                handle(*update);
+            }
+        },
+    );
+
+    // The channel is unbounded, so try_send() only fails once the main
+    // context is gone.
+    thread::spawn(move || loop {
+        if let Some(update) = receive() {
+            if sender.try_send(Box::new(update)).is_err() {
+                break;
+            }
+        }
+    });
 }
 
 /// This function analyzes the data directory.
@@ -434,6 +459,8 @@ fn sessions_of_dc(
 
 #[cfg(test)]
 mod tests {
+    use glib::clone;
+
     use super::*;
 
     fn info(name: &str, use_test_dc: bool) -> model::DatabaseInfo {
@@ -445,6 +472,107 @@ mod tests {
 
     fn names(infos: Vec<model::DatabaseInfo>) -> Vec<String> {
         infos.into_iter().map(|i| i.directory_base_name).collect()
+    }
+
+    /// A reply that TDLib sends after an update must not be seen before the
+    /// update is handled: the update names the chat that the reply refers
+    /// to. Here the "reply" wakes a request future, as `tdlib::receive`
+    /// does, right after the update has been received, and the main loop
+    /// only runs once both are ready.
+    #[test]
+    fn updates_are_handled_before_the_replies_that_follow_them() {
+        model::test_support::isolated(|| {
+            let context = glib::MainContext::ref_thread_default();
+            let events = std::rc::Rc::new(RefCell::new(Vec::new()));
+
+            let (reply_sender, reply) = async_channel::bounded::<()>(1);
+            context.spawn_local(clone!(
+                #[strong]
+                events,
+                async move {
+                    _ = reply.recv().await;
+                    events.borrow_mut().push("reply");
+                }
+            ));
+            // The request future waits for its reply before anything is
+            // received.
+            while context.iteration(false) {}
+
+            let (replied, wait_replied) = std::sync::mpsc::channel();
+            let mut step = 0;
+            dispatch_updates(
+                move || {
+                    step += 1;
+                    match step {
+                        1 => Some("update"),
+                        2 => {
+                            _ = reply_sender.send_blocking(());
+                            _ = replied.send(());
+                            None
+                        }
+                        // Ends the thread once the main context is gone.
+                        _ => {
+                            thread::sleep(Duration::from_millis(10));
+                            Some("tick")
+                        }
+                    }
+                },
+                clone!(
+                    #[strong]
+                    events,
+                    move |update| events.borrow_mut().push(update)
+                ),
+            );
+            wait_replied
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the reply is sent");
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !events.borrow().contains(&"reply") && Instant::now() < deadline {
+                context.iteration(true);
+            }
+            let events: Vec<_> = events
+                .borrow()
+                .iter()
+                .copied()
+                .filter(|e| *e != "tick")
+                .collect();
+            assert_eq!(events, ["update", "reply"]);
+        });
+    }
+
+    /// An update of TDLib is tens of kilobytes; one of 256 KiB is handed
+    /// over without overflowing the stack of the receiving thread (2 MiB).
+    #[test]
+    fn large_updates_reach_the_main_context() {
+        model::test_support::isolated(|| {
+            let context = glib::MainContext::ref_thread_default();
+            let received = std::rc::Rc::new(RefCell::new(None));
+            let mut sent = false;
+            dispatch_updates(
+                // Ends the thread once the main context is gone.
+                move || {
+                    if sent {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    sent = true;
+                    Some([7u8; 256 * 1024])
+                },
+                clone!(
+                    #[strong]
+                    received,
+                    move |update: [u8; 256 * 1024]| {
+                        received.replace(Some(update[update.len() - 1]));
+                    }
+                ),
+            );
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while received.borrow().is_none() && Instant::now() < deadline {
+                context.iteration(true);
+            }
+            assert_eq!(*received.borrow(), Some(7));
+        });
     }
 
     #[test]
