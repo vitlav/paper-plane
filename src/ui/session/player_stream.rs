@@ -204,6 +204,15 @@ fn run_worker(
 ) {
     let mut queue: Vec<Command> = Vec::new();
     let mut playing = false;
+    // `playbin3` of GStreamer before 1.28 starts a source that failed to
+    // start once more on the next start, whatever the URI is by then: that
+    // start fails with the old error, and only the one after it plays the new
+    // source.
+    let retries_failed_source = gst::version() < (1, 28, 0, 0)
+        && pipeline
+            .factory()
+            .is_some_and(|factory| factory.name() == "playbin3");
+    let mut start_failed = false;
 
     loop {
         // Wait for a command, reporting the position meanwhile.
@@ -241,11 +250,19 @@ fn run_worker(
                 Command::Load { generation, uri } => {
                     let _ = pipeline.set_state(gst::State::Null);
                     playing = false;
+                    if retries_failed_source && start_failed {
+                        // The start that retries the failed source, while
+                        // its messages still belong to the previous one.
+                        pipeline.set_property("uri", &uri);
+                        let _ = pipeline.set_state(gst::State::Paused);
+                        let _ = pipeline.set_state(gst::State::Null);
+                    }
                     // Nothing is streaming in the NULL state, so every
                     // message posted from now on belongs to the new source.
                     loaded.store(generation, Ordering::Release);
                     pipeline.set_property("uri", &uri);
-                    if pipeline.set_state(gst::State::Paused).is_err() {
+                    start_failed = pipeline.set_state(gst::State::Paused).is_err();
+                    if start_failed {
                         log::warn!("Failed to preroll {uri}");
                     }
                 }
