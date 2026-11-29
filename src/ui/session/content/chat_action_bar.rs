@@ -31,6 +31,13 @@ fn clipboard_image_extension(mime: &str) -> Option<&'static str> {
     }
 }
 
+/// The path of a file to send, which TDLib takes as a UTF-8 string: `None`
+/// for a file without a local path (a remote location) or with a path that is
+/// not UTF-8.
+fn local_utf8_path(file: &gio::File) -> Option<String> {
+    file.path()?.into_os_string().into_string().ok()
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum ChatActionBarState {
     #[default]
@@ -543,7 +550,13 @@ impl ChatActionBar {
         dialog.set_filters(Some(&filters));
 
         if let Ok(file) = dialog.open_future(Some(&parent)).await {
-            let path = file.path().unwrap().to_str().unwrap().to_string();
+            let Some(path) = local_utf8_path(&file) else {
+                log::warn!(
+                    "Cannot send {}: not a local file with a UTF-8 path",
+                    file.uri()
+                );
+                return;
+            };
             let chat = self.chat().unwrap();
 
             ui::SendMediaWindow::new(&parent, &chat, path, self.imp().state.get().replying())
@@ -812,7 +825,10 @@ impl ChatActionBar {
             save_stream_to_file(stream, &path).await?;
 
             let parent = self.root().and_downcast().unwrap();
-            let path = path.to_str().unwrap().to_string();
+            let path = path
+                .to_str()
+                .ok_or_else(|| anyhow!("The temporary path {path:?} is not UTF-8"))?
+                .to_owned();
             ui::SendMediaWindow::new(&parent, &chat, path, self.imp().state.get().replying())
                 .present();
         }
@@ -1082,5 +1098,23 @@ mod tests {
         }
         assert_eq!(clipboard_image_extension("image/jpeg"), Some("jpg"));
         assert_eq!(clipboard_image_extension("image/gif"), None);
+    }
+
+    /// A picked file used to be unwrapped as a local UTF-8 path, which
+    /// panicked on a remote file and on a file name that is not UTF-8.
+    #[test]
+    fn only_local_utf8_paths_are_sent() {
+        use std::os::unix::ffi::OsStrExt;
+
+        assert_eq!(
+            local_utf8_path(&gio::File::for_path("/tmp/photo.png")).as_deref(),
+            Some("/tmp/photo.png")
+        );
+        let not_utf8 = std::ffi::OsStr::from_bytes(b"/tmp/\xffphoto.png");
+        assert_eq!(local_utf8_path(&gio::File::for_path(not_utf8)), None);
+        assert_eq!(
+            local_utf8_path(&gio::File::for_uri("https://example.org/photo.png")),
+            None
+        );
     }
 }
