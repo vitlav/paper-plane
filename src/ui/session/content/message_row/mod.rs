@@ -973,6 +973,7 @@ fn rows_gtk_check() {
         assert!(content(&row).is::<ui::MessageLocation>());
         let marker = ui::AvatarMapMarker::from(&live.sender());
         assert_eq!(marker.user(), None);
+        assert_freed(row, "a message row of a location");
 
         // Albums of two or more are shown as an album grid (eaa45b1e), and
         // the row follows when its representative changes.

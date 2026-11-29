@@ -822,6 +822,7 @@ pub(crate) fn gtk_check() {
         assert!(!row.imp().secret_chat_icon.is_visible());
         assert!(!title.has_css_class("accent"));
         assert_eq!(title.css_classes(), classes_before);
+        assert_freed(row, "a chat list row");
 
         // In the Replies chat the sender of the last message is the original
         // author of the reply, and own messages have no sender (#467).

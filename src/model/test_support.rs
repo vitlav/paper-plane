@@ -25,6 +25,18 @@ pub(crate) fn isolated<R>(f: impl FnOnce() -> R) -> R {
         .expect("a new main context can be acquired")
 }
 
+/// Asserts that the widget or the object is freed with the given reference,
+/// once the pending sources of the thread-default main context ran: a
+/// reference cycle (a strong reference to itself in a closure or a signal
+/// handler of an object that outlives it) would keep it alive.
+pub(crate) fn assert_freed(object: impl IsA<glib::Object>, what: &str) {
+    let weak = object.downgrade();
+    drop(object);
+    let context = glib::MainContext::ref_thread_default();
+    while context.iteration(false) {}
+    assert!(weak.upgrade().is_none(), "{what} is not freed");
+}
+
 /// The id of the user of the test session.
 pub(crate) const ME: i64 = 137;
 
