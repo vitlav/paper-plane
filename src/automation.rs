@@ -531,6 +531,19 @@ impl Application {
         }
 
         if let Some(history) = self.chat_history() {
+            // The shown animated stickers and emoji, with their skin tones.
+            for row in descendants::<ui::MessageRow>(history.upcast_ref()) {
+                let Ok(message) = row.message().downcast::<model::Message>() else {
+                    continue;
+                };
+                for animation in descendants::<rlt::Animation>(row.upcast_ref()) {
+                    let skin_tone = animation
+                        .skin_tone()
+                        .map_or_else(|| "none".to_owned(), |tone| format!("{tone:?}"));
+                    out.push_str(&format!("animation\t{}\t{skin_tone}\n", message.id()));
+                }
+            }
+
             let ids: Vec<String> = history
                 .selection()
                 .ids()

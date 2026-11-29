@@ -1,0 +1,14 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "chats": [
+    {
+      "with": { "id": 1004, "name": "Dave Example" },
+      "messages": [
+        { "id": 1, "animated_emoji": true, "text": "👋", "ago": 600 },
+        { "id": 2, "animated_emoji": true, "text": "👋🏿", "ago": 300 },
+        { "id": 3, "animated_emoji": true, "outgoing": true, "text": "👋🏼", "ago": 60 }
+      ]
+    }
+  ]
+}

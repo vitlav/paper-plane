@@ -58,6 +58,10 @@ directory.
   which the app does not implement (it aborted before vitlav's fix 74f246d0).
 - **survives-failing-view-messages**: TDLib rejects `viewMessages`. This test
   found a crash (the result was unwrapped), fixed in consolidated@a8e73279.
+- **animated-emoji-have-skin-tones**: messages of a single emoji with a skin
+  tone modifier; as TDLib, the fake sends the animation of the emoji without
+  the modifier and `animatedEmoji.fitzpatrick_type`, and the app draws it with
+  that skin tone (`animation` lines of `auto-state`).
 
 ## Why a fake libtdjson (investigation, 2026-11)
 
