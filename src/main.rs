@@ -33,6 +33,13 @@ pub(crate) static APPLICATION_OPTS: OnceLock<ApplicationOptions> = OnceLock::new
 pub(crate) static TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 fn main() -> glib::ExitCode {
+    // Prepare i18n before anything is translated, the descriptions of the
+    // command line options included, and before any other thread runs.
+    gettextrs::setlocale(LocaleCategory::LcAll, "");
+    gettextrs::bindtextdomain(config::GETTEXT_PACKAGE, config::LOCALEDIR)
+        .expect("Unable to bind the text domain");
+    gettextrs::textdomain(config::GETTEXT_PACKAGE).expect("Unable to switch to the text domain");
+
     let app = setup_cli(Application::default());
 
     // Command line handling
@@ -45,13 +52,6 @@ fn main() -> glib::ExitCode {
         } else {
             adw::init().expect("Failed to init GTK/libadwaita");
             ui::init();
-
-            // Prepare i18n
-            gettextrs::setlocale(LocaleCategory::LcAll, "");
-            gettextrs::bindtextdomain(config::GETTEXT_PACKAGE, config::LOCALEDIR)
-                .expect("Unable to bind the text domain");
-            gettextrs::textdomain(config::GETTEXT_PACKAGE)
-                .expect("Unable to switch to the text domain");
 
             glib::set_application_name("Paper Plane");
 
