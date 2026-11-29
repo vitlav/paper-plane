@@ -10,8 +10,8 @@
 //! - `system`: the shared libraries of the system, found with pkg-config.
 //!
 //! The C++ standard library that TDLib was built with is linked too: `TDLIB_RS_CXX_STDLIB` is
-//! `c++` (LLVM libc++, the one of the prebuilt TDLib) or `stdc++` (GNU libstdc++). By default it is
-//! found from the symbols in `libtdutils.a`.
+//! `stdc++` (GNU libstdc++, the one of the prebuilt Linux TDLib) or `c++` (LLVM libc++, the one of
+//! the prebuilt macOS TDLib). By default it is found from the symbols in `libtdutils.a`.
 //!
 //! This file is shared by `build.rs` of the crate and by the `build` module.
 
@@ -52,6 +52,16 @@ fn static_path(target_os: &str, lib_dir: &str, name: &str) -> String {
     }
 }
 
+/// The static zlib in the Windows TDLib prefix: `zlib.lib` of the older vcpkg, `libzs.lib` of
+/// the newer one (its zlib names the shared library `libz.dll`).
+fn windows_zlib(lib_dir: &str) -> &'static [&'static str] {
+    if Path::new(&static_path("windows", lib_dir, "libzs")).exists() {
+        &["libzs"]
+    } else {
+        &["zlib"]
+    }
+}
+
 /// Print the cargo directives to link the libraries OpenSSL and zlib that the static TDLib in
 /// `lib_dir` depends on.
 pub fn link(target_os: &str, lib_dir: &str) {
@@ -63,7 +73,7 @@ pub fn link(target_os: &str, lib_dir: &str) {
             },
             External {
                 package: "zlib",
-                libs: &["zlib"],
+                libs: windows_zlib(lib_dir),
             },
         ]
     } else {
@@ -79,7 +89,11 @@ pub fn link(target_os: &str, lib_dir: &str) {
         ]
     };
     // The system libraries are searched with pkg-config, which Windows does not have.
-    let mode = if target_os == "windows" { Mode::Static } else { mode() };
+    let mode = if target_os == "windows" {
+        Mode::Static
+    } else {
+        mode()
+    };
 
     for external in externals {
         let missing: Vec<String> = external

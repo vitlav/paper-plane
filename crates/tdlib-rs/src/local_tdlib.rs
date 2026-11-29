@@ -93,7 +93,8 @@ mod tests {
 
     #[test]
     fn pc_with_schema() {
-        let pc = "prefix=/opt/td\ntl_schema=${prefix}/share/td_api.tl\nName: TDLib\nVersion: 1.8.69\n";
+        let pc =
+            "prefix=/opt/td\ntl_schema=${prefix}/share/td_api.tl\nName: TDLib\nVersion: 1.8.69\n";
         let info = parse_pc(pc);
         assert_eq!(info.version.as_deref(), Some("1.8.69"));
         assert_eq!(info.tl_schema.as_deref(), Some("/opt/td/share/td_api.tl"));
