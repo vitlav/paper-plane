@@ -963,6 +963,17 @@ fn rows_gtk_check() {
         let row = Row::new(live.upcast_ref());
         assert!(content(&row).is::<ui::MessageLocation>());
 
+        // A live location of a chat (a channel post, an anonymous
+        // administrator) shows the avatar of the chat instead of panicking.
+        let mut td_live = message(ME, 2, DAY, 0, live_location(900));
+        td_live.sender_id =
+            tdlib::enums::MessageSender::Chat(tdlib::types::MessageSenderChat { chat_id: ME });
+        let live = model::Message::new(&chat, td_live);
+        let row = Row::new(live.upcast_ref());
+        assert!(content(&row).is::<ui::MessageLocation>());
+        let marker = ui::AvatarMapMarker::from(&live.sender());
+        assert_eq!(marker.user(), None);
+
         // Albums of two or more are shown as an album grid (eaa45b1e), and
         // the row follows when its representative changes.
         new_message(&session, message(ME, 10, DAY, 77, photo("")));

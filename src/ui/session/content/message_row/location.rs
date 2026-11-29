@@ -180,9 +180,8 @@ impl MessageLocation {
             }
 
             if live_period > 0 {
-                imp.map.set_custom_marker(Some(
-                    ui::AvatarMapMarker::from(message.sender().as_user().unwrap()).upcast(),
-                ));
+                imp.map
+                    .set_custom_marker(Some(ui::AvatarMapMarker::from(&message.sender()).upcast()));
 
                 let message_date = message.date();
                 if let Some(last_update_date) = self.update_time(message_date, live_period) {
@@ -269,7 +268,7 @@ impl MessageLocation {
 
                 if live_period > 0 {
                     map.set_custom_marker(Some(
-                        ui::AvatarMapMarker::from(message.sender().as_user().unwrap()).upcast(),
+                        ui::AvatarMapMarker::from(&message.sender()).upcast(),
                     ));
                 }
                 map.set_marker_position(location.latitude, location.longitude);
