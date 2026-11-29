@@ -37,6 +37,8 @@ endif
 # Select how TDLib is located at build time.
 # - "pkg-config" (default): locates a system-installed TDLib via pkg-config
 #   (offline; distributions, and the Flatpak, which builds its own TDLib).
+# - "local-tdlib": the TDLib installed into local-tdlib-path (offline; the
+#   Flatpak, and a single binary with -Dtdlib-static=true).
 # - "download-tdlib": fetches a prebuilt TDLib binary from GitHub (needs network).
 #
 # Select where tlottie, the renderer of animated stickers, comes from.
@@ -47,8 +49,13 @@ endif
 # so that both choices are explicit.
 if get_option('tdlib-backend') == 'pkg-config'
   tdlib_feature = 'pkg-config'
+elif get_option('tdlib-backend') == 'local-tdlib'
+  tdlib_feature = 'local-tdlib'
 else
   tdlib_feature = 'download-tdlib'
+endif
+if get_option('tdlib-static')
+  tdlib_feature += ',static-tdlib'
 endif
 if get_option('sticker-renderer') == 'system'
   renderer_feature = 'tlottie'
@@ -62,6 +69,14 @@ cargo_features = [
 cargo_options += cargo_features
 
 cargo_env = [ 'CARGO_HOME=' + meson.project_build_root() / 'cargo-home' ]
+if get_option('tdlib-backend') == 'local-tdlib'
+  # The build script of the application uses tdlib-rs, which links the
+  # libtdjson of the prefix, so it needs to find it when it runs.
+  cargo_env += [
+    'LOCAL_TDLIB_PATH=' + local_tdlib_path,
+    'LD_LIBRARY_PATH=' + local_tdlib_path / 'lib',
+  ]
+endif
 
 custom_target(
   'cargo-build',
@@ -100,9 +115,7 @@ test (
   ],
   # PATH and LIBCLANG_PATH come from the environment (the build-options of
   # the Flatpak manifest, or the environment of the build).
-  env: [
-    'CARGO_HOME=@0@'.format(cargo_home),
-  ],
+  env: cargo_env,
   timeout: 300, # Give cargo more time
 )
 
@@ -139,8 +152,7 @@ test(
     '--test-threads=1',
     '--nocapture',
   ],
-  env: [
-    'CARGO_HOME=@0@'.format(cargo_home),
+  env: cargo_env + [
     'PAPER_PLANE_RESOURCES=@0@'.format(meson.project_build_root() / 'data' / 'resources' / 'resources.gresource'),
     'PAPER_PLANE_UI_RESOURCES=@0@'.format(meson.current_build_dir() / 'ui' / 'ui-resources.gresource'),
     'PAPER_PLANE_SCHEMA_DIR=@0@'.format(meson.project_build_root() / 'data'),

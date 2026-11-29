@@ -98,7 +98,7 @@ The following packages are required to build Paper Plane:
 - libvpx (development headers)
 - GStreamer >= 1.24 with gstreamer-video, gstreamer-allocators and gstreamer-gl (development headers), and EGL
 - libtlottie >= 1.0.6 (pkg-config `tlottie`, the renderer of animated stickers of Telegram Desktop), unless tlottie is built into the binary with `-Dsticker-renderer=bundled`
-- TDLib 1.8.65 or 1.8.69 (the TL schema of every supported TDLib version is kept in `crates/tdlib-rs/tl/api_<version>.tl`)
+- TDLib 1.8.65 or newer, up to 1.8.71 (the TL schema of every supported TDLib version is kept in `crates/tdlib-rs/tl/api_<version>.tl`)
 - [Telegram API Credentials](https://my.telegram.org/) (optional, but recommended)
 
 Additionally, Paper Plane requires the following GStreamer plugins installed in your system to correctly show all media files:
@@ -116,13 +116,13 @@ sudo ninja -C _build install
 
 #### Build modes
 
-Paper Plane can be built in two ways, chosen with the Meson options `tdlib-backend` (the Cargo features `pkg-config` and `download-tdlib`) and `sticker-renderer` (the Cargo features `tlottie` and `tlottie-bundled`):
+Paper Plane can be built in two ways, chosen with the Meson options `tdlib-backend` (the Cargo features `pkg-config`, `local-tdlib` and `download-tdlib`) and `sticker-renderer` (the Cargo features `tlottie` and `tlottie-bundled`):
 
 - **With the system libraries** (`-Dtdlib-backend=pkg-config -Dsticker-renderer=system`, the defaults of Meson), for distributions: TDLib, libtlottie, GStreamer, libshumate and the GNOME libraries are found with pkg-config, the TDLib API is generated from the TL schema of the system TDLib version (`crates/tdlib-rs/tl/api_<version>.tl`), and nothing is downloaded at build time, so the build works offline (for example with `cargo vendor`d crates).
-- **Self-contained** (`-Dtdlib-backend=download-tdlib -Dsticker-renderer=bundled`, the default features of a plain `cargo build`): a prebuilt TDLib is downloaded from GitHub at build time (requires network), and tlottie is built into the binary from its git repository. This is meant for a single binary with few external dependencies.
+- **Self-contained**, for a single binary with few external dependencies: TDLib built from source and installed into a prefix (`-Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=PREFIX`, the TDLib API is generated from the schema of its version, offline), or a prebuilt TDLib downloaded from GitHub at build time (`-Dtdlib-backend=download-tdlib`, requires network; the default features of a plain `cargo build`), and tlottie built into the binary from its git repository (`-Dsticker-renderer=bundled`). With `-Dtdlib-static=true` TDLib is linked statically; tdlib-rs then also expects the static OpenSSL and zlib (`libssl.a`, `libcrypto.a`, `libz.a`) in the `lib` directory of the prefix.
 
 ```shell
-meson . _build -Dtg_api_id=ID -Dtg_api_hash=HASH -Dtdlib-backend=download-tdlib -Dsticker-renderer=bundled
+meson . _build -Dtg_api_id=ID -Dtg_api_hash=HASH -Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=$HOME/td -Dsticker-renderer=bundled
 ninja -C _build
 sudo ninja -C _build install
 ```

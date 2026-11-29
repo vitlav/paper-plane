@@ -15,6 +15,11 @@ default = ["download-tdlib", "tlottie-bundled"]
 download-tdlib = ["tdlib/download-tdlib"]
 # Locate TDLib through pkg-config (offline, requires a system-installed TDLib).
 pkg-config = ["tdlib/pkg-config"]
+# Link the TDLib installed into the prefix in LOCAL_TDLIB_PATH, for example
+# one built from source (offline).
+local-tdlib = ["tdlib/local-tdlib"]
+# Link TDLib statically (with local-tdlib: its static libraries).
+static-tdlib = ["tdlib/static"]
 # Render stickers with the system libtlottie (pkg-config tlottie).
 tlottie = ["rlt/backend-tlottie"]
 # Render stickers with tlottie built into the binary (from its git repository).

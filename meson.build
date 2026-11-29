@@ -34,6 +34,10 @@ dependency('egl')
 if get_option('tdlib-backend') == 'pkg-config'
   dependency('tdjson', version: '>= 1.8.65')
 endif
+local_tdlib_path = get_option('local-tdlib-path')
+if get_option('tdlib-backend') == 'local-tdlib' and local_tdlib_path == ''
+  error('-Dtdlib-backend=local-tdlib needs -Dlocal-tdlib-path=PREFIX')
+endif
 
 # The renderer of animated stickers: the system libtlottie (the renderer of
 # Telegram Desktop), or tlottie built into the binary by cargo.

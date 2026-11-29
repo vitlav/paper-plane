@@ -28,10 +28,25 @@ option(
   type: 'combo',
   choices: [
     'download-tdlib',
+    'local-tdlib',
     'pkg-config'
   ],
   value: 'pkg-config',
-  description: 'How TDLib is located at build time. "pkg-config" (default) uses a system-installed TDLib and the TL schema of its version (offline); "download-tdlib" fetches a prebuilt binary from GitHub (requires network).'
+  description: 'How TDLib is located at build time. "pkg-config" (default) uses a system-installed TDLib and the TL schema of its version (offline); "local-tdlib" uses the TDLib installed into the prefix given by local-tdlib-path, for example one built from source (offline); "download-tdlib" fetches a prebuilt binary from GitHub (requires network).'
+)
+
+option(
+  'local-tdlib-path',
+  type: 'string',
+  value: '',
+  description: 'The prefix TDLib is installed into, with lib/ and include/ (for -Dtdlib-backend=local-tdlib).'
+)
+
+option(
+  'tdlib-static',
+  type: 'boolean',
+  value: false,
+  description: 'Link TDLib statically, so that the binary does not need libtdjson at run time (with -Dtdlib-backend=local-tdlib: the static libraries of the prefix).'
 )
 
 option(
