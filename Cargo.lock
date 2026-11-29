@@ -1185,8 +1185,8 @@ dependencies = [
 
 [[package]]
 name = "gtk-tlottie"
-version = "0.11.0"
-source = "git+https://github.com/vitlav/gtk-tlottie.git?tag=v0.11.0#b31e442b1389171beedd08243245ffcdc1ba6d58"
+version = "0.12.0"
+source = "git+https://github.com/vitlav/gtk-tlottie.git?tag=v0.12.0#855e155d153c6c5676c38af0a21c56e96eb192f6"
 dependencies = [
  "async-channel",
  "flate2",
