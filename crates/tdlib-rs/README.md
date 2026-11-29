@@ -43,7 +43,7 @@ We compile it in the CI and we upload the artifacts to the GitHub releases, so w
 
 It's mainly created for using it in the [tgt](https://github.com/FedericoBruzzone/tgt) client, but it should work also for any other Rust project.
 
-Current supported TDLib version: [1.8.61](https://github.com/tdlib/td/commit/11e254af695060d8890024dd7faa1cc2d6685ef8).
+Current supported TDLib version: [1.8.71](https://github.com/tdlib/td/commit/f10611ee1f03f91ddae8185483a1ccfd3d664668).
 
 ## Cargo features
 
@@ -69,9 +69,17 @@ fn main() {
 }
 ```
 
+The prebuilt TDLib of `download-tdlib` is always the version above, with its bundled `tl/api.tl`.
+It is downloaded from `https://github.com/FedericoBruzzone/tdlib-rs/releases/download/v<crate version>/`;
+set the `TDLIB_RS_DOWNLOAD_URL` environment variable to another base URL of the same layout
+(for example the releases of a fork) to download the archives from there.
+If your code needs another TDLib version, build it from source and use `local-tdlib` or `pkg-config`,
+which generate the API from the schema of that TDLib.
+With `download-tdlib` the build warns if `TDLIB_RS_TL_FILE` overrides the schema, as it then does not match the downloaded library.
+
 ### local-tdlib
 
-`local-tdlib` require you to have the `tdlib` (version 1.8.61) compiled and installed on your system, and the following variables exported, for example in the `.bashrc` file:
+`local-tdlib` require you to have the `tdlib` compiled and installed in a prefix (for example with `cmake --install`), and the following variables exported, for example in the `.bashrc` file:
 
 ```sh
 # The path to the tdlib folder
@@ -95,6 +103,12 @@ fn main() {
 }
 ```
 
+The JSON interface of TDLib changes between versions, so the API is generated from the TL schema of the TDLib in `LOCAL_TDLIB_PATH`.
+Its version is read from `lib/pkgconfig/tdjson.pc` (`Version`) or from `lib/cmake/Td/TdConfigVersion.cmake`,
+and the schema is chosen in the same order as with `pkg-config`: the `TDLIB_RS_TL_FILE` environment variable,
+the `tl_schema` variable of `tdjson.pc`, the bundled `tl/api_<version>.tl`, else the build fails.
+If the version cannot be found, the bundled `tl/api.tl` is used and the build prints a warning.
+
 ### pkg-config
 
 If you want to use the `pkg-config` to build this library, you should enable the `pkg-config` feature in the `Cargo.toml` file:
@@ -114,7 +128,7 @@ fn main() {
 }
 ```
 
-remember to have the `tdlib` (version 1.8.61) compiled on your system, and the following variables exported, for example in the `.bashrc` file:
+remember to have the `tdlib` (version 1.8.71) compiled on your system, and the following variables exported, for example in the `.bashrc` file:
 
 ```sh
 # pkg-config configuration
@@ -123,6 +137,12 @@ export PKG_CONFIG_PATH=$HOME/lib/tdlib/lib/pkgconfig/:$PKG_CONFIG_PATH
 # dynmic linker configuration
 export LD_LIBRARY_PATH=$HOME/lib/tdlib/lib/:$LD_LIBRARY_PATH
 ```
+
+The JSON interface of TDLib changes between versions, so the API is generated from the TL schema of the system `tdlib`:
+the file in the `tl_schema` variable of the `tdjson` pkg-config package (`pkg-config --variable=tl_schema tdjson`), if set,
+or else the bundled `tl/api_<version>.tl` for the found `tdjson` version.
+The build fails if neither exists; the `TDLIB_RS_TL_FILE` environment variable overrides the schema
+(`td/generate/scheme/td_api.tl` of the installed TDLib version).
 
 ### docs
 

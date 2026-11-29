@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "tdlib-rs"
-version = "1.4.0"
+version = "1.5.0"
 authors = [
     "Federico Bruzzone <federico.bruzzone.i@gmail.com>",
     "Andrea Longoni",
@@ -45,7 +45,7 @@ features = [
 ]
 
 [package.metadata.system-deps]
-tdjson = "1.8.65"
+tdjson = "1.8.19"
 
 [features]
 bots-only-api = []
@@ -56,7 +56,10 @@ download-tdlib = [
     "dep:zip",
 ]
 local-tdlib = []
-pkg-config = ["dep:system-deps"]
+pkg-config = [
+    "dep:system-deps",
+    "dep:pkg-config",
+]
 static = []
 
 [lib]
@@ -114,15 +117,19 @@ features = [
     "time",
 ]
 
+[build-dependencies.pkg-config]
+version = "0.3"
+optional = true
+
 [build-dependencies.system-deps]
 version = "7"
 optional = true
 
 [build-dependencies.tdlib-rs-gen]
-version = "1.4.0"
+version = "1.5.0"
 
 [build-dependencies.tdlib-rs-parser]
-version = "1.4.0"
+version = "1.5.0"
 
 [build-dependencies.ureq]
 version = "3"

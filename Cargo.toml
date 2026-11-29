@@ -42,12 +42,12 @@ qrcode-generator = { version = "5", default-features = false }
 regex = "1"
 rlt = { git = "https://github.com/vitlav/gtk-tlottie.git", tag = "v0.10.0", package = "gtk-tlottie", default-features = false }
 shumate = { version = "0.7", package = "libshumate" }
-tdlib = { version = "1.4", package = "tdlib-rs", default-features = false }
+tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
 temp-dir = "0.1"
 thiserror = "2"
 
 [build-dependencies]
-tdlib = { version = "1.4", package = "tdlib-rs", default-features = false }
+tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
 
 [workspace]
 
@@ -55,6 +55,10 @@ tdlib = { version = "1.4", package = "tdlib-rs", default-features = false }
 lto = true
 codegen-units = 1
 
-# tdlib-rs with TL schemas matching the system TDLib (see tdlib-rs/build.rs).
+# tdlib-rs 1.5.0 of the fork of Paper Plane (not on crates.io yet), as
+# packaged by `cargo package`: the API is generated from the TL schema of the
+# TDLib it is built against (see crates/tdlib-rs/build.rs).
 [patch.crates-io]
-tdlib-rs = { path = "tdlib-rs" }
+tdlib-rs = { path = "crates/tdlib-rs" }
+tdlib-rs-gen = { path = "crates/tdlib-rs-gen" }
+tdlib-rs-parser = { path = "crates/tdlib-rs-parser" }

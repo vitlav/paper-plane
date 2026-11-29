@@ -172,7 +172,7 @@ MUTATIONS = [
     ("update-order", "updates are handled before the replies that follow them", "src/model/client_manager.rs",
      "        glib::Priority::HIGH,\n", "        glib::Priority::DEFAULT,\n",
      "unit:model::client_manager::tests::updates_are_handled_before_the_replies_that_follow_them"),
-    ("ffae468a dc8fb1cb", "API generated from the schema of the system TDLib", "tdlib-rs/build.rs",
+    ("ffae468a dc8fb1cb", "API generated from the schema of the system TDLib", "crates/tdlib-rs/build.rs",
      'let file = format!("tl/api_{version}.tl");', 'let file = format!("tl/api_{version}.missing.tl");',
      "build"),
     ("c7e6d966 6a322b1f 36d4c5ef 4bbbf7ec", "built against TDLib 1.8.65", "meson.build",
@@ -271,7 +271,7 @@ MUTATIONS = [
      "e2e:runs-in-the-background"),
     # End to end
     ("1e1e3ad7 eabdee5b ecdbe0b9 3430fb73 71583b69", "tdlib-rs requests and responses",
-     "tdlib-rs/src/lib.rs",
+     "crates/tdlib-rs/src/lib.rs",
      '    request["@extra"] = serde_json::to_value(extra).unwrap();\n', "",
      "e2e:chat-list-open-and-send"),
     ("78359245", "message loading around the anchor (e2e)", "src/model/chat_history_model.rs",

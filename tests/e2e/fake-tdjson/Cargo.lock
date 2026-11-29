@@ -666,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "tdlib-rs"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "dirs",
  "futures-channel",
@@ -681,18 +681,14 @@ dependencies = [
 
 [[package]]
 name = "tdlib-rs-gen"
-version = "1.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7792289a4189446027227c01e2f47d2992522b586eb21364048bf89d3079d9c4"
+version = "1.5.0"
 dependencies = [
  "tdlib-rs-parser",
 ]
 
 [[package]]
 name = "tdlib-rs-parser"
-version = "1.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d792369bc9984e0a469c0acff4dea61f3bc63c4a6a4a70005e109ba899d7762"
+version = "1.5.0"
 
 [[package]]
 name = "thiserror"
