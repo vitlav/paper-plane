@@ -129,7 +129,7 @@ ninja -C _build
 sudo ninja -C _build install
 ```
 
-The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json`) bundles its own TDLib, built from source as a module of the manifest, and links it with `-Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=/app`; tlottie is built into the binary (`-Dsticker-renderer=bundled`).
+The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json` for the Devel build, `build-aux/app.drey.PaperPlane.json` for the releases) bundles its own TDLib, built from source as a module of the manifest, and links it with `-Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=/app`; tlottie is built into the binary (`-Dsticker-renderer=bundled`).
 
 #### Meson options
 

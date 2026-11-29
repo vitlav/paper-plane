@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 MANIFEST = ROOT / "build-aux/app.drey.PaperPlane.Devel.json"
+RELEASE_MANIFEST = ROOT / "build-aux/app.drey.PaperPlane.json"
 DOAP_NS = "{http://usefulinc.com/ns/doap#}"
 
 failures = []
@@ -112,6 +113,23 @@ def _():
     app = manifest()["modules"][-1]
     if "-Dsticker-renderer=bundled" not in app.get("config-opts", []):
         return "the app is not built with -Dsticker-renderer=bundled"
+
+
+@check("the release Flatpak is the Devel one with the default profile")
+def _():
+    devel = manifest()
+    release = json.loads(RELEASE_MANIFEST.read_text())
+    if release["id"] != "app.drey.PaperPlane":
+        return f"the release manifest builds {release['id']}"
+    if "-Dprofile=default" not in release["modules"][-1].get("config-opts", []):
+        return "the release manifest does not build with -Dprofile=default"
+    # Apart from the id, the profile and the backtraces, both are the same
+    devel["id"] = release["id"]
+    devel["finish-args"] = [arg for arg in devel["finish-args"] if arg != "--env=RUST_BACKTRACE=1"]
+    opts = devel["modules"][-1]["config-opts"]
+    devel["modules"][-1]["config-opts"] = ["-Dprofile=default" if o == "-Dprofile=development" else o for o in opts]
+    if devel != release:
+        return "build-aux/app.drey.PaperPlane.json differs from the Devel manifest"
 
 
 @check("CI builds with the image of the Flatpak runtime")

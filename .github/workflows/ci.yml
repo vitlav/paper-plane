@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      release-flatpak:
+        description: Build the Flatpak of the release (app.drey.PaperPlane) instead of the Devel one
+        type: boolean
+        default: false
   push:
     branches: [main]
     tags:
@@ -59,9 +64,14 @@ jobs:
       - name: Run cargo fmt
         run: cargo +nightly fmt --all -- --check
 
+  # A tag v* (or a manual run with release-flatpak) builds the application of
+  # the release, app.drey.PaperPlane with the default profile; the pull
+  # requests and main build the Devel one, app.drey.PaperPlane.Devel.
   flatpak:
     name: Flatpak
     runs-on: ubuntu-latest
+    env:
+      VARIANT: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.release-flatpak) && 'release' || 'devel' }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
       options: --privileged
@@ -85,12 +95,12 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: paper-plane.flatpak
-          manifest-path: build-aux/app.drey.PaperPlane.Devel.json
+          manifest-path: ${{ env.VARIANT == 'release' && 'build-aux/app.drey.PaperPlane.json' || 'build-aux/app.drey.PaperPlane.Devel.json' }}
           arch: ${{ matrix.arch }}
           upload-artifact: false
       - uses: actions/upload-artifact@v4
         with:
-          name: paper-plane-flatpak-${{ matrix.arch }}
+          name: paper-plane-flatpak-${{ env.VARIANT }}-${{ matrix.arch }}
           path: paper-plane.flatpak
 
 
@@ -343,10 +353,11 @@ jobs:
           tar -rf "$NAME.tar" "$NAME/.cargo" "$NAME/vendor"
           xz -9 -T0 "$NAME.tar"
           sha256sum "$NAME.tar.xz" > "$NAME.tar.xz.sha256sum"
+      # The bundle of app.drey.PaperPlane, not of the Devel build
       - name: Download the Flatpak bundle
         uses: actions/download-artifact@v4
         with:
-          name: paper-plane-flatpak-x86_64
+          name: paper-plane-flatpak-release-x86_64
           path: bundle
       - name: Name the Flatpak bundle
         run: |
