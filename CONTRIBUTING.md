@@ -4,7 +4,7 @@ Thank you for helping. This file tells how to propose a change; how to build
 Paper Plane is in the [README](README.md).
 
 The repository is [vitlav/paper-plane](https://github.com/vitlav/paper-plane).
-Pull requests go to the branch `next` (it is to become `master`); the
+Pull requests go to the main branch `main`; the
 maintainer reviews them, tests the application on a test stand and builds the
 releases.
 

@@ -30,7 +30,7 @@
 Paper Plane is an alternative Telegram client.
 It uses libadwaita for its user interface and strives to meet the design principles of the GNOME desktop.
 
-This repository, [vitlav/paper-plane](https://github.com/vitlav/paper-plane), is the maintained line of Paper Plane: it continues the original [paper-plane-developers/paper-plane](https://github.com/paper-plane-developers/paper-plane) and gathers the work of its forks, in particular of [aleks-demin](https://github.com/aleks-demin/paper-plane) and [antono](https://github.com/antono/paper-plane), to whom many thanks. Releases are made more often than upstream does. The development goes on in the branch `next`, which is to become the main branch `master`.
+This repository, [vitlav/paper-plane](https://github.com/vitlav/paper-plane), is the maintained line of Paper Plane: it continues the original [paper-plane-developers/paper-plane](https://github.com/paper-plane-developers/paper-plane) and gathers the work of its forks, in particular of [aleks-demin](https://github.com/aleks-demin/paper-plane) and [antono](https://github.com/antono/paper-plane), to whom many thanks. Releases are made more often than upstream does. The development goes on in the main branch `main`.
 
 Paper Plane is still under development and not yet feature-complete.
 However, the following things are already working:
