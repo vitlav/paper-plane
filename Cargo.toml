@@ -3,6 +3,8 @@ name = "paper-plane"
 version = "0.1.0-beta.5"
 authors = ["Marco Melorio <marco.melorio@protonmail.com>", "Marcus Behrendt <marcus.behrendt.86@gmail.com>"]
 edition = "2021"
+# gtk-rs 0.11 and gstreamer-rs 0.25 require Rust 1.92
+rust-version = "1.92"
 
 [package.metadata.system-deps]
 tdjson = "1.8.65"
@@ -26,15 +28,15 @@ tlottie = ["rlt/backend-tlottie"]
 tlottie-bundled = ["rlt/backend-tlottie-bundled"]
 
 [dependencies]
-adw = { version = "0.8", package = "libadwaita", features = ["v1_8"] }
+adw = { version = "0.9", package = "libadwaita", features = ["v1_8"] }
 anyhow = "1"
 async-channel = "2"
 ellipse = "0.2"
 futures = { version = "0.3", default-features = false }
 gettext-rs = { version = "0.8", features = ["gettext-system"] }
-gst = { version = "0.24", package = "gstreamer" }
-gst-plugin-gtk4 = { version = "0.14", features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
-gtk = { version = "0.10", package = "gtk4", features = ["gnome_48", "v4_20", "blueprint"] }
+gst = { version = "0.25", package = "gstreamer" }
+gst-plugin-gtk4 = { version = "0.15", features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
+gtk = { version = "0.11", package = "gtk4", features = ["gnome_48", "v4_20", "blueprint"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 indexmap = "2"
 libc = "0.2"
@@ -45,8 +47,8 @@ matroska-demuxer = "0.8"
 pretty_env_logger = "0.5"
 qrcode-generator = { version = "5", default-features = false }
 regex = "1"
-rlt = { git = "https://github.com/vitlav/gtk-tlottie.git", tag = "v0.10.0", package = "gtk-tlottie", default-features = false }
-shumate = { version = "0.7", package = "libshumate" }
+rlt = { git = "https://github.com/vitlav/gtk-tlottie.git", tag = "v0.11.0", package = "gtk-tlottie", default-features = false }
+shumate = { version = "0.8", package = "libshumate" }
 tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
 temp-dir = "0.1"
 thiserror = "2"
