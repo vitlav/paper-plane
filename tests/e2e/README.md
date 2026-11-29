@@ -101,3 +101,41 @@ fake.
 - Replay a recorded `requests.jsonl` to check that a change does not alter
   what the app asks TDLib for.
 - Input-level tests with WayDriver or Dogtail on top of the fake.
+
+## Static analysis and sanitizers
+
+`build-aux/analyze.sh` runs them on a Devel build installed into a prefix (the
+`_build` and `_inst` of the commands above; `BUILD`, `PREFIX`, `FEATURES`,
+`FAKE_LIB` and `ANALYZE_DIR` override the defaults, `CARGO_TARGET_DIR` the
+target directory of clippy):
+
+| Command | What |
+| --- | --- |
+| `clippy` | `cargo clippy --all-targets -W clippy::pedantic -W clippy::nursery`, a report counted by kind (`_analyze/clippy.txt`); the style lints are not meant to be fixed wholesale. |
+| `panics` | Every `unwrap`, `expect`, unchecked indexing and slicing, `panic!`, `unreachable!` and `unimplemented!` of the application code (`_analyze/panics.txt`), to review the ones on data of TDLib, of the network and of files. |
+| `audit` | `cargo audit` of `Cargo.lock` (the advisory database is fetched on the first run). |
+| `asan-unit` | The unit tests and the GTK checks built with AddressSanitizer and run with LeakSanitizer, under Xvfb. |
+| `asan-e2e` | The end-to-end tests against an AddressSanitizer build of the application (arguments go to `run.py`, e.g. `-k chat-list`). |
+| `glib-e2e` | The end-to-end tests with `G_DEBUG=fatal-criticals`: a GLib critical aborts the application. |
+
+AddressSanitizer needs a nightly feature, enabled with `RUSTC_BOOTSTRAP=1`.
+When the Rust toolchain ships no sanitizer runtime
+(`lib/rustlib/x86_64-unknown-linux-gnu/lib/librustc-*_rt.asan.a`, missing
+in many distribution packages), the runtime of GCC (`libasan`) is linked
+instead with `-Zexternal-clangrt`. The standard library is not instrumented
+then (that needs `-Zbuild-std` and `rust-src`), but the heap of the whole
+process is, so the code of Paper Plane and of the C libraries it calls
+(libvpx, TDLib, GTK) is checked.
+
+`tests/lsan.supp` suppresses the leaks of fontconfig, Pango, HarfBuzz, the
+GObject type system and the process-wide objects of GTK, each with the reason.
+The application leaves with `_exit()` (see `src/main.rs`), so leaks are only
+checked in the unit tests, not in the end-to-end ones.
+
+Besides the criticals, `run.py` fails a test when the application logs a
+critical of any library or a warning of GTK, libadwaita or GObject.
+`G_DEBUG=fatal-warnings` (with `GDK_DEBUG=no-portals`, as the portals of a
+test session have no backend) also makes every warning fatal; GDK of the X11
+backend still warns `gdk_frame_timings_submitted() called on submitted frame`
+in `media-replies-reactions-and-permissions`, which is not an error of the
+application.
