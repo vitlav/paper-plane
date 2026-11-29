@@ -28,6 +28,10 @@ import time
 APP_ID = "app.drey.PaperPlane.Devel"
 OBJECT_PATH = "/app/drey/PaperPlane/Devel"
 SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
+# Criticals of any library, and warnings of GTK, libadwaita and GObject (a
+# deprecated resource, a wrong property), fail a test. Warnings of GDK are
+# about the test display and the portals of the test session.
+GLIB_PROBLEMS = re.compile(r"[\w-]+-CRITICAL \*\*|\b(Gtk|Adwaita|GLib-GObject)-WARNING \*\*")
 
 
 class Failure(Exception):
@@ -1079,6 +1083,9 @@ def main():
         panics = [l for l in log.splitlines() if "panicked" in l]
         if panics and not error:
             error = f"the application panicked: {panics[0]}"
+        problems = [l for l in log.splitlines() if GLIB_PROBLEMS.search(l)]
+        if problems and not error:
+            error = f"the application logged a GLib problem: {problems[0]}"
         if error:
             failed.append(name)
             print(f"FAIL {name}: {error}")
