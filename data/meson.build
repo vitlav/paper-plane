@@ -65,12 +65,15 @@ gschema_file = configure_file(
   install_dir: datadir / 'glib-2.0' / 'schemas'
 )
 
-# Compiled schema of the build directory, used by the unit tests
+# Compiled schema of the build directory, used by the unit tests. It is built
+# by default, as build-aux/analyze.sh runs the tests of a build that was only
+# installed, not tested by Meson.
 compiled_schemas = custom_target(
   'compiled-schemas',
   input: gschema_file,
   output: 'gschemas.compiled',
   command: [glib_compile_schemas, '--strict', '--targetdir', meson.current_build_dir(), meson.current_build_dir()],
+  build_by_default: true,
 )
 
 # Validate GSchema
