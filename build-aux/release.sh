@@ -1,10 +1,12 @@
 #!/bin/bash
-# Prepare a release of Paper Plane: a branch release/vVERSION with the commit
-# that raises the version and describes the release. Nothing is pushed, tagged
-# or published; the branch goes to a pull request, and the tag vVERSION is put
-# on its merge commit by the maintainer (the tag runs the release job of CI).
+# Prepare and tag a release of Paper Plane.
 #
 #   build-aux/release.sh [--dry-run] [--since TAG] VERSION
+#   build-aux/release.sh --tag [--no-wait] VERSION
+#
+# Without --tag: a branch release/vVERSION with the commit that raises the
+# version and describes the release, for a pull request. Nothing is pushed,
+# tagged or published.
 #
 #   VERSION     the new version, for example 0.1.0-beta.7
 #   --dry-run   do everything in a temporary worktree and show the result
@@ -24,17 +26,33 @@
 #
 # Edit the generated notes before the pull request: the commit subjects are
 # only a start, and the notes are read by users.
+#
+# With --tag, after the release pull request is merged: everything else of the
+# release, with no git remote needed.
+#   1. fetches main from the repository (PAPER_PLANE_REPO, default
+#      git@github.com:vitlav/paper-plane.git) and checks that its meson.build
+#      has VERSION and that the tag vVERSION does not exist yet;
+#   2. signs the tag vVERSION on the tip of main and pushes it, which starts
+#      the release job of CI;
+#   3. unless --no-wait, and if gh is installed and logged in: waits for CI,
+#      downloads the files of the draft release into $TMPDIR, checks their
+#      sha256sum, signs the tarball (GPG, default gpg2) and uploads the .asc to
+#      the draft, then asks whether to publish the draft.
 set -eu
 
 die() { echo "release.sh: $*" >&2; exit 1; }
 
 dry_run=0
+tag_mode=0
+wait_ci=1
 since=
 while [ $# -gt 0 ]; do
     case $1 in
     --dry-run) dry_run=1 ;;
     --since) since=${2:?--since needs a tag}; shift ;;
-    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --tag) tag_mode=1 ;;
+    --no-wait) wait_ci=0 ;;
+    -h|--help) sed -n '2,/^set -eu/s/^# \{0,1\}//p' "$0" | sed '/^set -eu/d'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) version=$1 ;;
     esac
@@ -43,6 +61,64 @@ done
 [ -n "${version:-}" ] || die "no VERSION (see --help)"
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] ||
     die "VERSION $version is not like 0.1.0 or 0.1.0-beta.7"
+
+# --tag: sign and push the tag on main, then finish the draft release
+if [ "$tag_mode" = 1 ]; then
+    : "${TMPDIR:?TMPDIR is not set}"
+    repo_url=${PAPER_PLANE_REPO:-git@github.com:vitlav/paper-plane.git}
+    gh_repo=$(echo "$repo_url" | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')
+    tag=v$version
+    name=paper-plane-$version
+
+    git fetch -q "$repo_url" main || die "cannot fetch main from $repo_url"
+    main=$(git rev-parse FETCH_HEAD)
+    main_version=$(git show "$main:meson.build" | sed -n "0,/^  version: '\([^']*\)',/s//\1/p")
+    [ "$main_version" = "$version" ] ||
+        die "main of $repo_url has the version $main_version, not $version: merge the release pull request first"
+    git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "the tag $tag exists here"
+    if git ls-remote --exit-code --tags "$repo_url" "refs/tags/$tag" >/dev/null; then
+        die "the tag $tag is already in $repo_url"
+    fi
+
+    git log -1 --format="Tagging $tag on main: %h %s" "$main"
+    git tag -s "$tag" -m "Paper Plane $version" "$main"
+    git push "$repo_url" "refs/tags/$tag"
+    echo "Pushed $tag; CI: https://github.com/$gh_repo/actions"
+
+    if [ "$wait_ci" = 0 ]; then
+        exit 0
+    fi
+    if ! command -v gh >/dev/null || ! gh auth status >/dev/null 2>&1; then
+        echo "gh is not installed or not logged in: check the draft at https://github.com/$gh_repo/releases, sign $name.tar.xz and upload the .asc yourself"
+        exit 0
+    fi
+
+    echo "Waiting for the CI run of $tag..."
+    run=
+    for _ in $(seq 60); do
+        run=$(gh run list -R "$gh_repo" --workflow ci.yml --branch "$tag" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+        [ -n "$run" ] && break
+        sleep 10
+    done
+    [ -n "$run" ] || die "no CI run of $tag after 10 minutes: see https://github.com/$gh_repo/actions"
+    gh run watch -R "$gh_repo" "$run" --exit-status --interval 30 >/dev/null ||
+        die "the CI run of $tag failed: https://github.com/$gh_repo/actions/runs/$run"
+
+    dir=$(mktemp -d "$TMPDIR/$name.XXXXXX")
+    gh release download "$tag" -R "$gh_repo" -D "$dir"
+    (cd "$dir" && sha256sum -c "$name.tar.xz.sha256sum")
+    ${GPG:-gpg2} --armor --detach-sign -o "$dir/$name.tar.xz.asc" "$dir/$name.tar.xz"
+    gh release upload "$tag" -R "$gh_repo" "$dir/$name.tar.xz.asc"
+    echo "The draft has the signature: $(gh release view "$tag" -R "$gh_repo" --json url --jq .url)"
+    printf 'Publish the release %s now? [y/N] ' "$tag"
+    read -r answer
+    case $answer in
+    [yYдД]*) gh release edit "$tag" -R "$gh_repo" --draft=false && echo "Published." ;;
+    *) echo "Left as a draft: publish it on GitHub when ready." ;;
+    esac
+    rm -rf "$dir"
+    exit 0
+fi
 
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -166,7 +242,7 @@ else
     cat <<EOF
 
 Next: edit the notes in $metainfo (amend the commit), push the branch to a
-pull request, and after the merge tag the merge commit:
-  git tag -s v$version -m "Paper Plane $version" && git push origin v$version
+pull request, and after the merge:
+  build-aux/release.sh --tag $version
 EOF
 fi
