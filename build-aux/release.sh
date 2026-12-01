@@ -31,13 +31,15 @@
 # release, with no git remote needed.
 #   1. fetches main from the repository (PAPER_PLANE_REPO, default
 #      git@github.com:vitlav/paper-plane.git) and checks that its meson.build
-#      has VERSION and that the tag vVERSION does not exist yet;
+#      has VERSION;
 #   2. signs the tag vVERSION on the tip of main and pushes it, which starts
-#      the release job of CI;
+#      the release job of CI; if the tag is already there (a second run, to
+#      finish a release), checks that the tag has VERSION and goes on;
 #   3. unless --no-wait, and if gh is installed and logged in: waits for CI,
 #      downloads the files of the draft release into $TMPDIR, checks their
 #      sha256sum, signs the tarball (GPG, default gpg2) and uploads the .asc to
-#      the draft, then asks whether to publish the draft.
+#      the draft (replacing an old one), sets the release notes from the
+#      metainfo of the tag as Markdown, then asks whether to publish the draft.
 set -eu
 
 die() { echo "release.sh: $*" >&2; exit 1; }
@@ -70,20 +72,30 @@ if [ "$tag_mode" = 1 ]; then
     tag=v$version
     name=paper-plane-$version
 
-    git fetch -q "$repo_url" main || die "cannot fetch main from $repo_url"
-    main=$(git rev-parse FETCH_HEAD)
-    main_version=$(git show "$main:meson.build" | sed -n "0,/^  version: '\([^']*\)',/s//\1/p")
-    [ "$main_version" = "$version" ] ||
-        die "main of $repo_url has the version $main_version, not $version: merge the release pull request first"
-    git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "the tag $tag exists here"
-    if git ls-remote --exit-code --tags "$repo_url" "refs/tags/$tag" >/dev/null; then
-        die "the tag $tag is already in $repo_url"
-    fi
+    meson_version() {
+        git show "$1:meson.build" | sed -n "0,/^  version: '\([^']*\)',/s//\1/p"
+    }
 
-    git log -1 --format="Tagging $tag on main: %h %s" "$main"
-    git tag -s "$tag" -m "Paper Plane $version" "$main"
-    git push "$repo_url" "refs/tags/$tag"
-    echo "Pushed $tag; CI: https://github.com/$gh_repo/actions"
+    if git ls-remote --exit-code --tags "$repo_url" "refs/tags/$tag" >/dev/null; then
+        git fetch -q "$repo_url" "refs/tags/$tag" || die "cannot fetch $tag from $repo_url"
+        commit=$(git rev-parse "FETCH_HEAD^{commit}")
+        [ "$(meson_version "$commit")" = "$version" ] ||
+            die "the tag $tag in $repo_url has the version $(meson_version "$commit"), not $version"
+        git log -1 --format="The tag $tag is already in $repo_url, on %h %s: finishing the release" "$commit"
+    else
+        git fetch -q "$repo_url" main || die "cannot fetch main from $repo_url"
+        commit=$(git rev-parse FETCH_HEAD)
+        main_version=$(meson_version "$commit")
+        [ "$main_version" = "$version" ] ||
+            die "main of $repo_url has the version $main_version, not $version: merge the release pull request first"
+        git rev-parse -q --verify "refs/tags/$tag" >/dev/null &&
+            die "the tag $tag exists here but not in $repo_url: delete it (git tag -d $tag) and run again"
+
+        git log -1 --format="Tagging $tag on main: %h %s" "$commit"
+        git tag -s "$tag" -m "Paper Plane $version" "$commit"
+        git push "$repo_url" "refs/tags/$tag"
+        echo "Pushed $tag; CI: https://github.com/$gh_repo/actions"
+    fi
 
     if [ "$wait_ci" = 0 ]; then
         exit 0
@@ -104,19 +116,38 @@ if [ "$tag_mode" = 1 ]; then
     gh run watch -R "$gh_repo" "$run" --exit-status --interval 30 >/dev/null ||
         die "the CI run of $tag failed: https://github.com/$gh_repo/actions/runs/$run"
 
+    gh release view "$tag" -R "$gh_repo" >/dev/null 2>&1 ||
+        die "no release $tag: run the Release job of https://github.com/$gh_repo/actions/runs/$run again and then this script"
     dir=$(mktemp -d "$TMPDIR/$name.XXXXXX")
-    gh release download "$tag" -R "$gh_repo" -D "$dir"
+    trap 'rm -rf "$dir"' EXIT
+    gh release download "$tag" -R "$gh_repo" -D "$dir" -p "$name.tar.xz" -p "$name.tar.xz.sha256sum" -p "$name-*.flatpak"
     (cd "$dir" && sha256sum -c "$name.tar.xz.sha256sum")
     ${GPG:-gpg2} --armor --detach-sign -o "$dir/$name.tar.xz.asc" "$dir/$name.tar.xz"
-    gh release upload "$tag" -R "$gh_repo" "$dir/$name.tar.xz.asc"
-    echo "The draft has the signature: $(gh release view "$tag" -R "$gh_repo" --json url --jq .url)"
+    gh release upload "$tag" -R "$gh_repo" --clobber "$dir/$name.tar.xz.asc"
+
+    # the release notes of the metainfo, as Markdown
+    git show "$commit:data/app.drey.PaperPlane.metainfo.xml.in.in" > "$dir/metainfo.xml"
+    python3 -I - "$dir/metainfo.xml" > "$dir/notes.md" <<'EOF'
+import sys
+import xml.etree.ElementTree as ET
+
+description = ET.parse(sys.argv[1]).getroot().find("releases/release/description")
+lines = []
+for element in description:
+    if element.tag == "p":
+        lines += ["".join(element.itertext()).strip(), ""]
+    elif element.tag in ("ul", "ol"):
+        lines += ["- " + "".join(item.itertext()).strip() for item in element] + [""]
+print("\n".join(lines).rstrip())
+EOF
+    gh release edit "$tag" -R "$gh_repo" --notes-file "$dir/notes.md" >/dev/null
+    echo "The draft has the signature and the notes: $(gh release view "$tag" -R "$gh_repo" --json url --jq .url)"
     printf 'Publish the release %s now? [y/N] ' "$tag"
     read -r answer
     case $answer in
     [yYдД]*) gh release edit "$tag" -R "$gh_repo" --draft=false && echo "Published." ;;
-    *) echo "Left as a draft: publish it on GitHub when ready." ;;
+    *) echo "Left as a draft: publish it on GitHub, or run this again." ;;
     esac
-    rm -rf "$dir"
     exit 0
 fi
 

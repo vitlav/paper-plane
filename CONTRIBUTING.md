@@ -111,8 +111,10 @@ Commits since the last tag, checks `po/POTFILES.in` and the translations, and
 makes the branch `release/vVERSION` for a pull request. After its merge,
 `build-aux/release.sh --tag VERSION` does the rest with no git remote needed:
 it signs the tag `vVERSION` on `main` and pushes it, waits for CI, signs the
-tarball of the draft release and uploads the signature (with `gh`), and asks
-whether to publish the draft. CI builds the source tarball with the
+tarball of the draft release and uploads the signature (with `gh`), sets the
+release notes of the draft as Markdown, and asks whether to publish the draft.
+If the tag is already there, the same command finishes the release: it signs
+the draft again and offers to publish it. CI builds the source tarball with the
 vendored crates and the Flatpak bundle of `app.drey.PaperPlane`
 (`build-aux/app.drey.PaperPlane.json`, the default profile, while pull
 requests and `main` build the Devel one) and drafts the GitHub Release, which
