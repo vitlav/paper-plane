@@ -108,8 +108,11 @@ Done by the maintainer, with `build-aux/release.sh VERSION` (`--dry-run` shows
 what it does): it raises the version in `meson.build`, `Cargo.toml` and
 `Cargo.lock`, adds the `<release>` to the metainfo from the Conventional
 Commits since the last tag, checks `po/POTFILES.in` and the translations, and
-makes the branch `release/vVERSION` for a pull request. After its merge the
-tag `vVERSION` is signed and pushed; CI builds the source tarball with the
+makes the branch `release/vVERSION` for a pull request. After its merge,
+`build-aux/release.sh --tag VERSION` does the rest with no git remote needed:
+it signs the tag `vVERSION` on `main` and pushes it, waits for CI, signs the
+tarball of the draft release and uploads the signature (with `gh`), and asks
+whether to publish the draft. CI builds the source tarball with the
 vendored crates and the Flatpak bundle of `app.drey.PaperPlane`
 (`build-aux/app.drey.PaperPlane.json`, the default profile, while pull
 requests and `main` build the Devel one) and drafts the GitHub Release, which
