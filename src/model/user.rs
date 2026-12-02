@@ -33,6 +33,12 @@ mod imp {
         pub(super) avatar: RefCell<Option<model::Avatar>>,
         #[property(get)]
         pub(super) status: RefCell<model::BoxedUserStatus>,
+        /// The menu button of a bot that opens a Mini App, from its full info.
+        #[property(get, nullable)]
+        pub(super) bot_menu_button: RefCell<Option<model::BoxedBotMenuButton>>,
+        /// The commands of a bot, from its full info.
+        #[property(get)]
+        pub(super) bot_commands: RefCell<model::BoxedBotCommands>,
     }
 
     #[glib::object_subclass]
@@ -173,5 +179,66 @@ impl User {
 
     pub(crate) fn update_status(&self, status: tdlib::enums::UserStatus) {
         self.set_status(model::BoxedUserStatus(status));
+    }
+
+    pub(crate) fn update_full_info(&self, full_info: tdlib::types::UserFullInfo) {
+        let commands = full_info
+            .bot_info
+            .as_ref()
+            .map(|info| info.commands.clone())
+            .unwrap_or_default();
+        self.set_bot_commands(model::BoxedBotCommands(commands));
+        let menu_button = full_info
+            .bot_info
+            .and_then(|info| info.menu_button)
+            .filter(|button| !button.url.is_empty())
+            .map(model::BoxedBotMenuButton);
+        self.set_bot_menu_button(menu_button);
+    }
+
+    fn set_bot_commands(&self, commands: model::BoxedBotCommands) {
+        if *self.imp().bot_commands.borrow() != commands {
+            self.imp().bot_commands.replace(commands);
+            self.notify_bot_commands();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_bot_commands_for_test(&self, commands: Vec<tdlib::types::BotCommand>) {
+        self.set_bot_commands(model::BoxedBotCommands(commands));
+    }
+
+    fn set_bot_menu_button(&self, menu_button: Option<model::BoxedBotMenuButton>) {
+        if *self.imp().bot_menu_button.borrow() != menu_button {
+            self.imp().bot_menu_button.replace(menu_button);
+            self.notify_bot_menu_button();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_bot_menu_button_for_test(&self, button: Option<tdlib::types::BotMenuButton>) {
+        self.set_bot_menu_button(button.map(model::BoxedBotMenuButton));
+    }
+
+    /// Fetches the full info of the user; TDLib answers from its cache when it
+    /// can, and sends `updateUserFullInfo` when it changes.
+    pub(crate) async fn load_full_info(&self) {
+        let Some(client_id) = self
+            .session()
+            .and_then(|session| session.client())
+            .map(|client| client.id())
+        else {
+            return;
+        };
+        match tdlib::functions::get_user_full_info(self.id(), client_id).await {
+            Ok(tdlib::enums::UserFullInfo::UserFullInfo(full_info)) => {
+                self.update_full_info(full_info)
+            }
+            Err(e) => log::warn!("Error loading the full info of user {}: {e:?}", self.id()),
+        }
+    }
+
+    pub(crate) fn is_bot(&self) -> bool {
+        matches!(self.user_type().0, tdlib::enums::UserType::Bot(_))
     }
 }

@@ -45,6 +45,11 @@ if get_option('sticker-renderer') == 'system'
   dependency('tlottie', version: '>= 1.0.6')
 endif
 
+# The archive of deleted and edited messages (rusqlite, not bundled)
+dependency('sqlite3', version: '>= 3.34')
+# Mini Apps
+dependency('webkitgtk-6.0', version: '>= 2.44')
+
 glib_compile_resources = find_program('glib-compile-resources', required: true)
 glib_compile_schemas = find_program('glib-compile-schemas', required: true)
 desktop_file_validate = find_program('desktop-file-validate', required: false)

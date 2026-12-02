@@ -107,6 +107,7 @@ src/ui/session/content/message_row/document/mod.blp
 src/ui/session/content/message_row/document/mod.rs
 src/ui/session/content/message_row/document/status_indicator.blp
 src/ui/session/content/message_row/document/status_indicator.rs
+src/ui/session/content/message_row/edit_history.rs
 src/ui/session/content/message_row/indicators.blp
 src/ui/session/content/message_row/indicators.rs
 src/ui/session/content/message_row/label.blp

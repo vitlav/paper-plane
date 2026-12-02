@@ -92,6 +92,7 @@ impl Engine {
                 animated_emoji: false,
                 reply_to: None,
                 reactions: vec![],
+                edited: false,
             });
             let mut all: Vec<_> = filler.collect();
             all.append(&mut chat.messages);
@@ -144,6 +145,9 @@ impl Engine {
                         );
                     }
                     message.interaction_info = scenario::interaction_info(&m.reactions);
+                    if m.edited {
+                        message.edit_date = message.date + 60;
+                    }
                     (m.id, message)
                 })
                 .collect();
@@ -299,6 +303,18 @@ impl Engine {
             | "optimizeStorage" => self.ok(client_id, extra),
 
             "setTdlibParameters" => {
+                // Like TDLib, keep a binlog in the database directory, by
+                // which the application finds the session again.
+                if let Some(dir) = request["database_directory"].as_str().filter(|d| !d.is_empty()) {
+                    let name = if request["use_test_dc"].as_bool() == Some(true) {
+                        "td_test.binlog"
+                    } else {
+                        "td.binlog"
+                    };
+                    let dir = std::path::Path::new(dir);
+                    let _ = std::fs::create_dir_all(dir)
+                        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(dir.join(name)));
+                }
                 self.ok(client_id, extra);
                 match self.scenario.auth.as_str() {
                     "ready" => self.ready(client_id),
@@ -1033,6 +1049,69 @@ impl Engine {
                 old_message_id: pending_id,
             }),
         );
+
+        self.play_remote_events(client_id, &text);
+    }
+
+    /// Plays the edits and deletions of the other participants that follow
+    /// the sent `text`, as TDLib reports them: the new content, then the
+    /// date of the edit; deletions as permanent ones.
+    fn play_remote_events(&mut self, client_id: i32, text: &str) {
+        let events: Vec<scenario::RemoteEvent> = self
+            .scenario
+            .remote
+            .iter()
+            .filter(|event| event.after_sent == text)
+            .cloned()
+            .collect();
+        for event in events {
+            let Some(messages) = self.messages.get_mut(&event.chat) else {
+                continue;
+            };
+            if let Some(edit) = &event.edit {
+                let edit_date = self.scenario.now + 2;
+                if let Some(message) = messages.get_mut(&edit.message) {
+                    if let enums::MessageContent::MessageText(data) = &mut message.content {
+                        data.text.text = edit.text.clone();
+                        data.text.entities = scenario::url_entities(&edit.text);
+                    }
+                    message.edit_date = edit_date;
+                    let new_content = message.content.clone();
+                    self.update(
+                        client_id,
+                        enums::Update::MessageContent(types::UpdateMessageContent {
+                            chat_id: event.chat,
+                            message_id: edit.message,
+                            new_content,
+                        }),
+                    );
+                    self.update(
+                        client_id,
+                        enums::Update::MessageEdited(types::UpdateMessageEdited {
+                            chat_id: event.chat,
+                            message_id: edit.message,
+                            edit_date,
+                            reply_markup: None,
+                        }),
+                    );
+                }
+            }
+            if !event.delete.is_empty() {
+                let messages = self.messages.get_mut(&event.chat).unwrap();
+                for id in &event.delete {
+                    messages.remove(id);
+                }
+                self.update(
+                    client_id,
+                    enums::Update::DeleteMessages(types::UpdateDeleteMessages {
+                        chat_id: event.chat,
+                        message_ids: event.delete.clone(),
+                        is_permanent: true,
+                        from_cache: false,
+                    }),
+                );
+            }
+        }
     }
 }
 
@@ -1211,6 +1290,50 @@ mod tests {
         let out = drain(&mut e);
         assert_eq!(out.last().unwrap()["@type"], "error");
         assert_eq!(out.last().unwrap()["message"], "injected");
+    }
+
+    /// A sent text plays the edits and deletions that follow it, as updates
+    /// that parse as TDLib types, and the history changes accordingly.
+    #[test]
+    fn sent_texts_play_remote_events() {
+        let mut scenario: Scenario = serde_json::from_str(scenario::DEFAULT_SCENARIO).unwrap();
+        scenario.remote = serde_json::from_str(
+            r#"[{"after_sent": "go", "chat": 1001, "edit": {"message": 1, "text": "edited"}, "delete": [2]}]"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(scenario, None);
+        let c = e.create_client();
+        let send = |e: &mut Engine, text: &str| {
+            e.send(
+                c,
+                &format!(
+                    r#"{{"@type":"sendMessage","chat_id":1001,"input_message_content":{{"@type":"inputMessageText","text":{{"@type":"formattedText","text":"{text}","entities":[]}}}},"@extra":1}}"#
+                ),
+            );
+            drain(e)
+        };
+
+        let out = send(&mut e, "other");
+        assert!(!types(&out).contains(&"updateDeleteMessages".to_owned()));
+
+        let out = send(&mut e, "go");
+        let types = types(&out);
+        let tail: Vec<&str> = types.iter().rev().take(3).rev().map(String::as_str).collect();
+        assert_eq!(tail, ["updateMessageContent", "updateMessageEdited", "updateDeleteMessages"]);
+        for value in out.iter().filter(|v| v.get("@extra").is_none()) {
+            let update: Result<enums::Update, _> = serde_json::from_value(value.clone());
+            assert!(update.is_ok(), "{value}: {update:?}");
+        }
+        let history: Vec<(i64, String)> = e
+            .history(1001, 0, 0, 10)
+            .into_iter()
+            .map(|m| match m.content {
+                enums::MessageContent::MessageText(data) => (m.id, data.text.text),
+                _ => (m.id, String::new()),
+            })
+            .collect();
+        assert!(history.contains(&(1, "edited".to_owned())), "{history:?}");
+        assert!(!history.iter().any(|(id, _)| *id == 2), "{history:?}");
     }
 
     #[test]
