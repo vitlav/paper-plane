@@ -886,7 +886,8 @@ pub(crate) fn gtk_check() {
     // user namespaces for the sandbox of WebKit.
     std::env::set_var("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1");
 
-    isolated(|| {
+    let context = glib::MainContext::new();
+    context.with_thread_default(|| {
         let ctx = glib::MainContext::ref_thread_default();
         let iterate_until = |what: &str, done: &dyn Fn() -> bool| {
             let start = Instant::now();
@@ -1013,5 +1014,11 @@ pub(crate) fn gtk_check() {
 
         mini_app.handle_event(Event::Close);
         window.destroy();
-    });
+    })
+    .expect("a new main context can be acquired");
+    // Not `isolated`, which frees its context: WebKit keeps the web process
+    // of a destroyed view in its process cache, bound to the context it was
+    // started on, and shuts it down when the default web context is
+    // disposed at exit, which aborts once that context is gone.
+    std::mem::forget(context);
 }
