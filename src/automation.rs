@@ -147,6 +147,15 @@ impl Application {
             },
         );
         self.add_auto_action(
+            "auto-open-topic",
+            Some(glib::VariantTy::INT32),
+            |app, p| match p.and_then(|p| p.get::<i32>()) {
+                Some(topic_id) => app.auto_open_topic(topic_id),
+                None => log::warn!("auto-open-topic: missing topic id"),
+            },
+        );
+        self.add_auto_action("auto-back", None, |app, _| app.auto_back());
+        self.add_auto_action(
             "auto-send-text",
             Some(glib::VariantTy::STRING),
             |app, p| match p.and_then(|p| p.get::<String>()) {
@@ -397,8 +406,7 @@ impl Application {
                     .downcast_ref::<model::Message>()
                     .is_some_and(|message| message.id() == id)
             });
-        let Some(base) = row.and_then(|row| descendant::<ui::MessageBase>(row.upcast_ref()))
-        else {
+        let Some(base) = row.and_then(|row| descendant::<ui::MessageBase>(row.upcast_ref())) else {
             log::warn!("auto-message-menu: message {id} is not shown");
             return;
         };
@@ -470,8 +478,30 @@ impl Application {
         let history = self
             .auto_window()
             .and_then(|w| descendant::<ui::ChatHistory>(w.upcast_ref()));
-        if let Some(chat) = history.and_then(|h| h.chat()) {
+        if let Some(chat) = history.as_ref().and_then(|h| h.chat()) {
             out.push_str(&format!("open-chat\t{}\t{}\n", chat.id(), chat.title()));
+            if let Some(topics) = chat.forum_topics() {
+                for topic in topics.iter::<model::ForumTopic>().flatten() {
+                    out.push_str(&format!(
+                        "topic\t{}\t{}\t{}\n",
+                        topic.id(),
+                        topic.name(),
+                        topic.unread_count()
+                    ));
+                }
+            }
+            if let Some(topic) = history.as_ref().and_then(|h| h.topic()) {
+                out.push_str(&format!("open-topic\t{}\t{}\n", topic.id(), topic.name()));
+            }
+            if let Some(view) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::Content>(w.upcast_ref()))
+                .and_then(|c| descendant::<adw::NavigationView>(c.upcast_ref()))
+                .and_then(|v| v.visible_page())
+                .and_then(|p| p.tag())
+            {
+                out.push_str(&format!("content-page\t{view}\n"));
+            }
             if let Some(model) = chat.history() {
                 out.push_str(&format!(
                     "history\t{}\t{}\n",
@@ -707,7 +737,7 @@ impl Application {
             log::warn!("auto-send-file: no open chat");
             return;
         };
-        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, path, 0);
+        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, path, 0);
         utils::spawn(async move { send_window.send(as_file).await });
     }
 
@@ -781,6 +811,38 @@ impl Application {
         // when the window is as narrow as a phone.
         if let Some(split_view) = descendant::<adw::NavigationSplitView>(window.upcast_ref()) {
             split_view.set_show_content(true);
+        }
+    }
+
+    /// Opens the topic `topic_id` of the open forum, as a click on its row
+    /// in the topic list does.
+    fn auto_open_topic(&self, topic_id: i32) {
+        let Some(window) = self.auto_window() else {
+            return;
+        };
+        let Some(content) = descendant::<ui::Content>(window.upcast_ref()) else {
+            return;
+        };
+        match content
+            .chat()
+            .and_then(|chat| chat.forum_topics())
+            .and_then(|topics| topics.topic(topic_id))
+        {
+            Some(topic) => content.open_topic(&topic),
+            None => log::warn!("auto-open-topic: no topic {topic_id}"),
+        }
+    }
+
+    /// Goes back from the messages of a topic to the topic list, as the back
+    /// button does.
+    fn auto_back(&self) {
+        let Some(window) = self.auto_window() else {
+            return;
+        };
+        if let Some(view) = descendant::<ui::Content>(window.upcast_ref())
+            .and_then(|c| descendant::<adw::NavigationView>(c.upcast_ref()))
+        {
+            view.pop();
         }
     }
 

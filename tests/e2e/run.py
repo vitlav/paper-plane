@@ -919,6 +919,88 @@ def test_selection_forward(app):
     app.assert_all_requests_supported()
 
 
+def test_forum_is_split_into_topics(app):
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+
+    # A forum shows its topics instead of the messages of all of them.
+    state = app.wait_for(
+        "the topics of the forum",
+        lambda: (s := app.state()).get("content-page") == ["topics"]
+        and s,
+    )
+    topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    # The pinned topic first, then the topics with the newest messages.
+    assert [t[1] for t in topics] == [
+        "Announcements",
+        "Bug Reports",
+        "Off-topic",
+        "General",
+    ], topics
+    assert not app.requests("getChatHistory"), "the messages of the whole forum were loaded"
+    assert app.requests("getForumTopics"), "the topics were not requested"
+    time.sleep(0.5)  # The crossfade from the spinner to the list.
+    app.screenshot("forum-topics")
+
+    app.action("auto-open-topic", "int32 3")
+    state = app.wait_for(
+        "the messages of the topic",
+        lambda: (s := app.state()).get("open-topic", [None])[0] == "3"
+        and [m[0] for m in s["messages"]] == [5, 3]
+        and s,
+    )
+    assert state["content-page"] == ["history"], state
+    history = app.requests("getForumTopicHistory")
+    assert history and all(h["request"]["forum_topic_id"] == 3 for h in history), history
+    app.screenshot("forum-topic")
+
+    app.action("auto-send-text", "'Thanks for the fix'")
+    app.wait_for(
+        "the sent message in the topic",
+        lambda: any(text == "Thanks for the fix" for _, text in app.state()["messages"]),
+    )
+    sent = app.requests("sendMessage")
+    assert len(sent) == 1, sent
+    assert sent[0]["request"]["topic_id"] == {
+        "@type": "messageTopicForum",
+        "forum_topic_id": 3,
+    }, sent[0]["request"]
+
+    # Back to the topic list, and into the General topic.
+    app.action("auto-back")
+    app.wait_for(
+        "the topic list again",
+        lambda: (s := app.state()).get("content-page") == ["topics"] and "open-topic" not in s,
+    )
+    app.action("auto-open-topic", "int32 1")
+    app.wait_for(
+        "the messages of the General topic",
+        lambda: (s := app.state()).get("open-topic", [None])[0] == "1"
+        and [m[0] for m in s["messages"]] == [1],
+    )
+
+    # A private chat still shows its messages directly.
+    app.open_chat(1002)
+    app.wait_for(
+        "the history of Bob's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1002"
+        and s.get("content-page") == ["history"]
+        and [m[0] for m in s["messages"]] == [1],
+    )
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def topic_rows(app):
+    """The topics of the open forum (id, name, unread), from state.txt."""
+    path = app.out / "state.txt"
+    path.unlink(missing_ok=True)
+    app.action("auto-state")
+    text = app.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
+    return [l.split("\t")[1:] for l in text.splitlines() if l.startswith("topic\t")]
+
+
 def test_profile_shared_media_jumps_to_the_message(app):
     """The profile lists the shared media, files, links and voice messages of
     the chat in tabs, also at the width of a phone, and activating one shows
@@ -1004,6 +1086,7 @@ TESTS = [
     ("selection-delete", "selection.json", test_selection_delete),
     ("selection-forward", "selection.json", test_selection_forward),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
+    ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
 ]
 
 

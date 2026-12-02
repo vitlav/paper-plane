@@ -76,6 +76,9 @@ mod imp {
         /// when their album is not displayed anymore.
         pub(super) albums: RefCell<HashMap<i64, model::MediaAlbum>>,
         pub(super) handlers: RefCell<Vec<glib::SignalHandlerId>>,
+        /// The forum topic whose messages are shown, or `None` to show all
+        /// the messages of the chat.
+        pub(super) topic: RefCell<Option<model::ForumTopic>>,
     }
 
     #[glib::object_subclass]
@@ -140,7 +143,7 @@ impl ChatHistoryModel {
             anchor == 0,
         );
 
-        Self::with_anchor(chat, anchor, anchor != 0, anchor == 0)
+        Self::with_anchor(chat, None, anchor, anchor != 0, anchor == 0)
     }
 
     /// Creates a `ChatHistoryModel` for the specified chat, anchored at the
@@ -150,17 +153,43 @@ impl ChatHistoryModel {
     /// jumping to a replied message, without having to load the whole history
     /// in between.
     pub(crate) fn new_for_message(chat: &model::Chat, message_id: MessageId) -> Self {
-        Self::with_anchor(chat, message_id, false, false)
+        Self::with_anchor(chat, None, message_id, false, false)
     }
 
     /// Creates a `ChatHistoryModel` for the specified chat at its newest
     /// messages, also when it has unread messages.
     pub(crate) fn new_at_newest(chat: &model::Chat) -> Self {
-        Self::with_anchor(chat, 0, false, true)
+        Self::with_anchor(chat, None, 0, false, true)
+    }
+
+    /// Like [`Self::new`], but only shows the messages of the forum topic
+    /// `topic`, anchored at its first unread message.
+    pub(crate) fn new_for_topic(chat: &model::Chat, topic: &model::ForumTopic) -> Self {
+        let anchor = if topic.unread_count() > 0 {
+            topic.last_read_inbox_message_id()
+        } else {
+            0
+        };
+        Self::with_anchor(chat, Some(topic), anchor, anchor != 0, anchor == 0)
+    }
+
+    /// Like [`Self::new_for_message`], in the forum topic `topic`.
+    pub(crate) fn new_for_message_in_topic(
+        chat: &model::Chat,
+        topic: &model::ForumTopic,
+        message_id: MessageId,
+    ) -> Self {
+        Self::with_anchor(chat, Some(topic), message_id, false, false)
+    }
+
+    /// Like [`Self::new_at_newest`], in the forum topic `topic`.
+    pub(crate) fn new_at_newest_in_topic(chat: &model::Chat, topic: &model::ForumTopic) -> Self {
+        Self::with_anchor(chat, Some(topic), 0, false, true)
     }
 
     fn with_anchor(
         chat: &model::Chat,
+        topic: Option<&model::ForumTopic>,
         anchor: MessageId,
         is_unread_anchor: bool,
         at_newest: bool,
@@ -169,6 +198,7 @@ impl ChatHistoryModel {
 
         let imp = obj.imp();
         imp.chat.set(Some(chat));
+        imp.topic.replace(topic.cloned());
         imp.anchor.set(anchor);
         imp.is_unread_anchor.set(is_unread_anchor);
         imp.at_newest.set(at_newest);
@@ -181,7 +211,9 @@ impl ChatHistoryModel {
                 #[weak]
                 obj,
                 move |_, message| {
-                    obj.handle_new_message(message);
+                    if obj.shows(&message) {
+                        obj.handle_new_message(message);
+                    }
                 }
             )));
         imp.handlers
@@ -222,7 +254,9 @@ impl ChatHistoryModel {
 
         imp.is_loading_older.set(true);
 
-        let result = chat.get_chat_history(from_message_id, 0, limit).await;
+        let result = chat
+            .get_history(self.topic_id(), from_message_id, 0, limit)
+            .await;
 
         imp.is_loading_older.set(false);
 
@@ -266,7 +300,12 @@ impl ChatHistoryModel {
         imp.is_loading_older.set(true);
 
         let result = chat
-            .get_chat_history(anchor, -AROUND_NEWER_MESSAGES, AROUND_NEWER_MESSAGES * 2)
+            .get_history(
+                self.topic_id(),
+                anchor,
+                -AROUND_NEWER_MESSAGES,
+                AROUND_NEWER_MESSAGES * 2,
+            )
             .await;
 
         imp.is_loading_older.set(false);
@@ -275,8 +314,7 @@ impl ChatHistoryModel {
 
         // The chat's last message is the newest one, so if we loaded it, all
         // the messages newer than the anchor are loaded.
-        let reached_newest =
-            self.try_chat()?.last_message().map(|m| m.id()) == messages.first().map(|m| m.id());
+        let reached_newest = self.newest_message_id()? == messages.first().map(|m| m.id());
 
         if !messages.is_empty() {
             let count = messages.len();
@@ -349,7 +387,7 @@ impl ChatHistoryModel {
         imp.is_loading_newer.set(true);
 
         let result = chat
-            .get_chat_history(newest_message_id, -limit, limit + 1)
+            .get_history(self.topic_id(), newest_message_id, -limit, limit + 1)
             .await;
 
         imp.is_loading_newer.set(false);
@@ -374,10 +412,8 @@ impl ChatHistoryModel {
         // is nothing newer, so new messages go straight into the list instead
         // of waiting for a load that returns nothing, which only a further
         // scroll would trigger.
-        let reached_newest = reaches_newest(
-            self.try_chat()?.last_message().map(|m| m.id()),
-            messages.iter().map(|m| m.id()),
-        );
+        let reached_newest =
+            reaches_newest(self.newest_message_id()?, messages.iter().map(|m| m.id()));
 
         let mut added = 0usize;
         let mut swaps: Vec<(model::Message, model::Message)> = Vec::new();
@@ -972,6 +1008,33 @@ impl ChatHistoryModel {
 
     /// The chat, or an error if it was dropped while a load was in flight
     /// (the chat was closed or the session ended).
+    /// The forum topic whose messages are shown, if any.
+    pub(crate) fn topic(&self) -> Option<model::ForumTopic> {
+        self.imp().topic.borrow().clone()
+    }
+
+    /// The id of the forum topic whose messages are shown, or 0.
+    fn topic_id(&self) -> i32 {
+        self.imp().topic.borrow().as_ref().map_or(0, |t| t.id())
+    }
+
+    /// Whether `message` belongs to this history, i.e. to its topic.
+    fn shows(&self, message: &model::Message) -> bool {
+        self.imp()
+            .topic
+            .borrow()
+            .as_ref()
+            .is_none_or(|topic| topic.contains(message))
+    }
+
+    /// The id of the newest message of the chat or of the topic.
+    fn newest_message_id(&self) -> Result<Option<MessageId>, ChatHistoryError> {
+        match self.topic() {
+            Some(topic) => Ok(topic.last_message().map(|m| m.id())),
+            None => Ok(self.try_chat()?.last_message().map(|m| m.id())),
+        }
+    }
+
     fn try_chat(&self) -> Result<model::Chat, ChatHistoryError> {
         self.imp().chat.upgrade().ok_or_else(|| {
             ChatHistoryError::Tdlib(tdlib::types::Error {
@@ -1087,6 +1150,36 @@ mod tests {
         assert!(!reaches_newest(Some(5), [4, 3]));
         assert!(!reaches_newest(None, [4, 3]));
         assert!(!reaches_newest(Some(5), []));
+    }
+
+    #[test]
+    fn a_topic_history_only_shows_the_messages_of_its_topic() {
+        isolated(|| {
+            let session = session();
+            let chat = add_forum_chat(&session, -100);
+            let topics = chat.forum_topics().unwrap();
+            let general = topics
+                .upsert(forum_topic(-100, 1, "General", 10, true))
+                .unwrap();
+            let news = topics
+                .upsert(forum_topic(-100, 2, "News", 20, false))
+                .unwrap();
+
+            let in_news = ChatHistoryModel::new_for_topic(&chat, &news);
+            assert!(in_news.at_newest());
+            assert_eq!(in_news.topic(), Some(news.clone()));
+
+            new_message(&session, topic_message(-100, 1, 2, "news"));
+            new_message(&session, topic_message(-100, 2, 3, "elsewhere"));
+            new_message(&session, message(-100, 3, DAY, 0, text("general")));
+            assert_eq!(rows(&in_news), [(1, 0)]);
+
+            let in_general = ChatHistoryModel::new_for_topic(&chat, &general);
+            new_message(&session, message(-100, 4, DAY, 0, text("general")));
+            new_message(&session, topic_message(-100, 5, 1, "general"));
+            new_message(&session, topic_message(-100, 6, 2, "news"));
+            assert_eq!(rows(&in_general), [(5, 0), (4, 0)]);
+        });
     }
 
     #[test]

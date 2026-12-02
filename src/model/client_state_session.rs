@@ -489,6 +489,16 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            ForumTopicInfo(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.info.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
+            ForumTopic(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
             DeleteMessages(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)

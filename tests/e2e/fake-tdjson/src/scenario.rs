@@ -69,7 +69,34 @@ pub struct ChatSpec {
     /// minute apart, with the ids before theirs.
     #[serde(default)]
     pub filler: i64,
+    /// Makes the chat a forum supergroup (`with` names it, its id is the
+    /// chat id) whose messages are split into topics.
+    #[serde(default)]
+    pub forum: Option<ForumSpec>,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ForumSpec {
+    /// The sender of the incoming messages.
+    pub author: Person,
+    /// The topics; the first one with id 1 is the General topic.
+    pub topics: Vec<TopicSpec>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TopicSpec {
+    pub id: i32,
+    pub name: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub unread: i32,
+}
+
+/// The id of the General topic of a forum.
+pub const GENERAL_TOPIC_ID: i32 = 1;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageSpec {
@@ -90,6 +117,9 @@ pub struct MessageSpec {
     /// A voice note of this many seconds (with `text` as its caption).
     #[serde(default)]
     pub voice: Option<i32>,
+    /// The forum topic of the message (the General one when omitted).
+    #[serde(default)]
+    pub topic: Option<i32>,
     /// The message of the same chat that this one replies to.
     #[serde(default)]
     pub reply_to: Option<i64>,
@@ -265,6 +295,101 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         draft_message: None,
         client_data: String::new(),
     }
+}
+
+/// The supergroup of a forum chat; its id is the negated chat id.
+pub fn forum_supergroup(chat_id: i64) -> types::Supergroup {
+    types::Supergroup {
+        id: -chat_id,
+        usernames: None,
+        date: 0,
+        status: enums::ChatMemberStatus::Member(types::ChatMemberStatusMember {
+            member_until_date: 0,
+        }),
+        member_count: 137,
+        boost_level: 0,
+        has_automatic_translation: false,
+        has_linked_chat: false,
+        has_location: false,
+        sign_messages: false,
+        show_message_sender: false,
+        join_to_send_messages: false,
+        join_by_request: false,
+        is_slow_mode_enabled: false,
+        is_channel: false,
+        is_broadcast_group: false,
+        is_forum: true,
+        is_direct_messages_group: false,
+        is_administered_direct_messages_group: false,
+        verification_status: None,
+        has_direct_messages_group: false,
+        has_forum_tabs: false,
+        restriction_info: None,
+        paid_message_star_count: 0,
+        active_story_state: None,
+    }
+}
+
+/// The chat of a forum supergroup.
+pub fn forum_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::Chat {
+    types::Chat {
+        r#type: enums::ChatType::Supergroup(types::ChatTypeSupergroup {
+            supergroup_id: -spec.with.id,
+            is_channel: false,
+        }),
+        view_as_topics: true,
+        can_be_deleted_for_all_users: false,
+        ..private_chat(spec, last_read_inbox_message_id)
+    }
+}
+
+/// A topic of a forum, with its last message.
+pub fn forum_topic(
+    chat_id: i64,
+    spec: &TopicSpec,
+    last_message: Option<types::Message>,
+    creator_id: i64,
+) -> types::ForumTopic {
+    let date = last_message.as_ref().map_or(0, |m| m.date) as i64;
+    types::ForumTopic {
+        info: types::ForumTopicInfo {
+            chat_id,
+            forum_topic_id: spec.id,
+            name: spec.name.clone(),
+            icon: types::ForumTopicIcon {
+                color: 0x6FB9F0,
+                custom_emoji_id: 0,
+            },
+            creation_date: 0,
+            creator_id: enums::MessageSender::User(types::MessageSenderUser {
+                user_id: creator_id,
+            }),
+            is_general: spec.id == GENERAL_TOPIC_ID,
+            is_outgoing: false,
+            is_closed: spec.closed,
+            is_hidden: false,
+            is_name_implicit: false,
+        },
+        // The pinned topics come first, then the ones with newer messages.
+        order: (if spec.pinned { 1 << 40 } else { 0 }) + (date << 8) + spec.id as i64,
+        last_read_inbox_message_id: 0,
+        last_message,
+        is_pinned: spec.pinned,
+        unread_count: spec.unread,
+        last_read_outbox_message_id: 0,
+        unread_mention_count: 0,
+        unread_reaction_count: 0,
+        unread_poll_vote_count: 0,
+        notification_settings: notification_settings(),
+        draft_message: None,
+    }
+}
+
+/// The topic of the messages of the forum topic `id`.
+pub fn message_topic(id: i32) -> Option<enums::MessageTopic> {
+    Some(enums::MessageTopic::Forum(types::MessageTopicForum {
+        forum_topic_id: id,
+    }))
 }
 
 pub fn text_message(
@@ -493,6 +618,7 @@ pub fn unlisted_chat(person: &Person) -> types::Chat {
         unread: 0,
         messages: vec![],
         filler: 0,
+        forum: None,
     };
     let mut chat = private_chat(&spec, 0);
     chat.positions = vec![];
