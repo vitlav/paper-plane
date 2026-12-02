@@ -5,14 +5,16 @@
 #   build-aux/test-headless.sh                      # all the Meson tests
 #   build-aux/test-headless.sh cargo-test clippy    # only these
 #
-# BUILD_DIR selects the build directory (default: _build). Outside a Nix
-# development shell the script enters the one of the flake.
+# BUILD_DIR selects the build directory (default: _build). The script runs
+# in the development shell of the flake.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null; then
-    exec nix develop --command "$0" "$@"
+# The development shell of the flake, even from another Nix shell: one made
+# before a change of the dependencies lacks the new ones.
+if [ -z "${PAPER_PLANE_TEST_SHELL:-}" ] && command -v nix >/dev/null; then
+    PAPER_PLANE_TEST_SHELL=1 exec nix develop --command "$0" "$@"
 fi
 
 build=${BUILD_DIR:-_build}
@@ -26,7 +28,13 @@ else
     exit 1
 fi
 
-[ -d "$build" ] || meson setup "$build" -Dprofile=development
+if [ -d "$build" ]; then
+    # Meson keeps the pkg-config path of the shell it was set up in, which
+    # lacks the libraries added to the flake since.
+    meson configure "$build" -Dpkg_config_path="${PKG_CONFIG_PATH:-}"
+else
+    meson setup "$build" -Dprofile=development
+fi
 meson compile -C "$build"
 
 # GTK draws nothing on the default 8-bit screen of Xvfb, and without the
