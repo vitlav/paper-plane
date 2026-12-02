@@ -319,6 +319,9 @@ impl ForumTopicList {
         let result = tdlib::functions::get_forum_topics(
             chat.id(),
             String::new(),
+            0,
+            false,
+            false,
             offset_date,
             offset_message_id,
             offset_topic_id,

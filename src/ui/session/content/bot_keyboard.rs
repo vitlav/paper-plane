@@ -41,6 +41,8 @@ fn style_class(style: &tdlib::enums::ButtonStyle) -> Option<&'static str> {
         Primary => Some("suggested-action"),
         Danger => Some("destructive-action"),
         Success => Some("success"),
+        // TDLib 1.8.71: a callback button drawn as a link.
+        Link => Some("flat"),
     }
 }
 
@@ -311,6 +313,8 @@ impl InlineKeyboard {
                 None => show_unsupported(self),
             },
             CallbackWithPassword(_) | Buy => show_unsupported(self),
+            // TDLib 1.8.71: a button that does nothing.
+            Disabled => {}
         }
     }
 
@@ -512,6 +516,7 @@ mod tests {
         assert_eq!(style_class(&Primary), Some("suggested-action"));
         assert_eq!(style_class(&Danger), Some("destructive-action"));
         assert_eq!(style_class(&Success), Some("success"));
+        assert_eq!(style_class(&Link), Some("flat"));
     }
 }
 
@@ -531,6 +536,7 @@ pub(crate) fn gtk_check() {
     };
     let markup = || {
         tdlib::enums::ReplyMarkup::InlineKeyboard(tdlib::types::ReplyMarkupInlineKeyboard {
+            force_reply: false,
             rows: vec![
                 vec![
                     inline_button(

@@ -1718,6 +1718,7 @@ pub(crate) fn gtk_check() {
         };
         let show_keyboard = |one_time| {
             tdlib::enums::ReplyMarkup::ShowKeyboard(tdlib::types::ReplyMarkupShowKeyboard {
+                force_reply: false,
                 rows: vec![vec![
                     keyboard_button("137", tdlib::enums::KeyboardButtonType::Text),
                     keyboard_button("Where", tdlib::enums::KeyboardButtonType::RequestLocation),
@@ -1799,6 +1800,7 @@ pub(crate) fn gtk_check() {
             can_read_all_group_messages: false,
             has_main_web_app: false,
             has_topics: false,
+            has_topic_sidebar: false,
             allows_users_to_create_topics: false,
             can_manage_bots: false,
             is_inline: false,
@@ -1849,6 +1851,7 @@ pub(crate) fn gtk_check() {
         let command = |command: &str, description: &str| tdlib::types::BotCommand {
             command: command.to_owned(),
             description: description.to_owned(),
+            is_ephemeral: false,
         };
         let rows = |bar: &ChatActionBar| {
             let mut count = 0;

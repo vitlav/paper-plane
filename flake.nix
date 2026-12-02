@@ -23,12 +23,12 @@
       tdlibFor =
         pkgs:
         pkgs.tdlib.overrideAttrs {
-          version = "1.8.65";
+          version = "1.8.71";
           src = pkgs.fetchFromGitHub {
             owner = "tdlib";
             repo = "td";
-            rev = "a8f21f5230172634becc1739050ef23ecd6ea291";
-            hash = "sha256-cCNXRyeu6ZMf/0oxipPPUyniGuLzvWFLWCvklPIYvzk=";
+            rev = "f10611ee1f03f91ddae8185483a1ccfd3d664668";
+            hash = "sha256-pxeRye4LBvpkaRALHEgHPxgeYwzKnUnLqWx4Iv7Ip1g=";
           };
         };
 
