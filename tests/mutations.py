@@ -9,8 +9,9 @@ all tests green means the test does not really exercise the feature.
     python3 tests/mutations.py --build _build [--e2e --app PREFIX/bin/paper-plane
         --fake-lib PATH/libtdjson.so] [-k FILTER]
 
-Run it in the development shell (meson, cargo, and for --e2e: xvfb-run,
-dbus-run-session, gdbus). Every file is restored afterwards.
+Run it where the application builds (meson, cargo, and for --e2e: xvfb-run,
+dbus-run-session, gdbus), see tests/e2e/README.md. Every file is restored
+afterwards.
 """
 
 import argparse
@@ -119,8 +120,9 @@ MUTATIONS = [
     # Packaging
     ("d61f344a", "doap syntax", "PaperPlane.doap",
      "</Project>", "", "pack:doap is well formed"),
-    ("d7cfd284", "old GL renderer in the Flatpak", "build-aux/app.drey.PaperPlane.Devel.json",
-     '"--env=GSK_RENDERER=gl",', '', "pack:flatpak uses the old GL renderer"),
+    ("d7cfd284", "no forced GL renderer in the Flatpak", "build-aux/app.drey.PaperPlane.Devel.json",
+     '"--env=G_MESSAGES_DEBUG=none",', '"--env=GSK_RENDERER=gl",\n        "--env=G_MESSAGES_DEBUG=none",',
+     "pack:flatpak lets GTK choose the renderer"),
     ("55153962", "GNOME 50 runtime", "build-aux/app.drey.PaperPlane.Devel.json",
      '"runtime-version": "50",', '"runtime-version": "49",', "pack:flatpak runtime is GNOME 50"),
     ("8261f0c9", "Flatpak uses the GTK of the runtime", "build-aux/app.drey.PaperPlane.Devel.json",
@@ -128,12 +130,21 @@ MUTATIONS = [
      "pack:flatpak uses the GTK of the runtime"),
     ("bf97c861", "TDLib built in the Flatpak", "build-aux/app.drey.PaperPlane.Devel.json",
      '"name": "tdlib",', '"name": "tdlib-gone",',
-     "pack:flatpak builds TDLib from source, found with pkg-config"),
+     "pack:flatpak builds TDLib from source and links it"),
+    ("tdlib-backend", "Flatpak builds against the TDLib it built", "build-aux/app.drey.PaperPlane.Devel.json",
+     '"-Dtdlib-backend=local-tdlib",', '',
+     "pack:flatpak builds TDLib from source and links it"),
+    ("sticker-renderer", "Flatpak builds tlottie into the app", "build-aux/app.drey.PaperPlane.Devel.json",
+     '"-Dsticker-renderer=bundled",', '',
+     "pack:flatpak builds tlottie into the app, no rlottie"),
+    ("potfiles", "translatable files in POTFILES.in", "po/POTFILES.in",
+     "src/ui/session/content/message_row/quick_reactions.rs\n", "",
+     "pack:every file with translatable strings is in po/POTFILES.in"),
     ("aef472b4", "CI image of the runtime", ".github/workflows/ci.yml",
      "flatpak-github-actions:gnome-50", "flatpak-github-actions:gnome-47",
      "pack:CI builds with the image of the Flatpak runtime"),
     ("6f2be144", "dependency minimums", "meson.build",
-     "dependency('gtk4', version: '>= 4.16')", "dependency('gtk4', version: '>= 4.12')",
+     "dependency('gtk4', version: '>= 4.20')", "dependency('gtk4', version: '>= 4.18')",
      "pack:meson requires the library versions the Rust bindings use"),
     ("2a3fff37", "new clone! syntax", "src/model/message.rs",
      "    pub(crate) fn toggle_reaction(", "    // clone!(@weak obj => move || {})\n    pub(crate) fn toggle_reaction(",
@@ -158,7 +169,10 @@ MUTATIONS = [
      "self.set_is_secret_chat(matches!(chat.chat_type(), model::ChatType::Secret(_)));",
      "self.set_is_secret_chat(false);",
      "gtk"),
-    ("ffae468a dc8fb1cb", "API generated from the schema of the system TDLib", "tdlib-rs/build.rs",
+    ("update-order", "updates are handled before the replies that follow them", "src/model/client_manager.rs",
+     "        glib::Priority::HIGH,\n", "        glib::Priority::DEFAULT,\n",
+     "unit:model::client_manager::tests::updates_are_handled_before_the_replies_that_follow_them"),
+    ("ffae468a dc8fb1cb", "API generated from the schema of the system TDLib", "crates/tdlib-rs/build.rs",
      'let file = format!("tl/api_{version}.tl");', 'let file = format!("tl/api_{version}.missing.tl");',
      "build"),
     ("c7e6d966 6a322b1f 36d4c5ef 4bbbf7ec", "built against TDLib 1.8.65", "meson.build",
@@ -257,7 +271,7 @@ MUTATIONS = [
      "e2e:runs-in-the-background"),
     # End to end
     ("1e1e3ad7 eabdee5b ecdbe0b9 3430fb73 71583b69", "tdlib-rs requests and responses",
-     "tdlib-rs/src/lib.rs",
+     "crates/tdlib-rs/src/lib.rs",
      '    request["@extra"] = serde_json::to_value(extra).unwrap();\n', "",
      "e2e:chat-list-open-and-send"),
     ("78359245", "message loading around the anchor (e2e)", "src/model/chat_history_model.rs",
@@ -433,8 +447,11 @@ MUTATIONS = [
     ("selection", 'selection: reply only with one', 'src/ui/session/content/chat_history.rs',
      'imp.reply_selected_button.set_visible(n == 1);', 'imp.reply_selected_button.set_visible(n >= 1);',
      'gtk'),
-    ("selection", 'selection: labels not selectable', 'src/ui/session/content/message_row/label.blp',
-     '    selectable: false;', '    selectable: true;',
+    ("selection", 'selection: labels selectable with a mouse', 'src/ui/session/content/message_row/label.blp',
+     '    selectable: true;', '    selectable: false;',
+     'gtk'),
+    ("selection", 'selection: a finger does not select text', 'src/ui/session/content/message_row/label.rs',
+     '    !touch && !selecting', '    !selecting',
      'gtk'),
     ("selection", 'selection: deleted messages leave', 'src/ui/session/content/message_selection.rs',
      'move |_, message| obj.remove(message.id())', 'move |_, _| {}',
@@ -575,8 +592,7 @@ def run(cmd, **kwargs):
 
 
 def pack_failure(build, check):
-    run(["meson", "test", "-C", build, "check-packaging"])
-    log = (pathlib.Path(build) / "meson-logs/testlog.txt").read_text(errors="replace")
+    log = run([sys.executable, "build-aux/check-packaging.py", str(ROOT)]).stdout
     if f"ok {check}" in log:
         return False, log
     if f"FAIL {check}" in log:

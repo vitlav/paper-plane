@@ -1,6 +1,7 @@
 target/
 build/
 _build/
+_analyze/
 builddir/
 build-aux/app
 build-aux/.flatpak-builder/

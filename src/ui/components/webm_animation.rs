@@ -154,48 +154,109 @@ unsafe fn convert_image(image: &vpx_sys::vpx_image) -> Result<Option<DecodedFram
 
     let width = image.d_w as usize;
     let height = image.d_h as usize;
-    let y_plane = image.planes[0] as *const u8;
-    let u_plane = image.planes[1] as *const u8;
-    let v_plane = image.planes[2] as *const u8;
-    let y_stride = image.stride[0] as usize;
-    let u_stride = image.stride[1] as usize;
-    let v_stride = image.stride[2] as usize;
+    let strides = image.stride.map(|stride| usize::try_from(stride).ok());
+    let [Some(y_stride), Some(u_stride), Some(v_stride), _] = strides else {
+        return Err("negative plane stride".to_owned());
+    };
+    let layout = I420Layout {
+        width,
+        height,
+        y_stride,
+        u_stride,
+        v_stride,
+    };
+    let (y_len, chroma_len) = layout.plane_lengths()?;
 
-    let mut rgba = vec![0_u8; width * height * 4];
-
-    for row in 0..height {
-        let y_row = std::slice::from_raw_parts(y_plane.add(row * y_stride), width);
-        let u_row = std::slice::from_raw_parts(u_plane.add(row / 2 * u_stride), width / 2 + 1);
-        let v_row = std::slice::from_raw_parts(v_plane.add(row / 2 * v_stride), width / 2 + 1);
-
-        for (pixel, col) in rgba[row * width * 4..(row + 1) * width * 4]
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(0..width)
-        {
-            let y = y_row[col] as i32;
-            let u = u_row[col / 2] as i32 - 128;
-            let v = v_row[col / 2] as i32 - 128;
-
-            let (r, g, b) = (
-                y + ((11_882 * v) >> 16),
-                y - ((6_081 * u) >> 16) - ((12_396 * v) >> 16),
-                y + ((30_807 * u) >> 16),
-            );
-
-            pixel[0] = r.clamp(0, 255) as u8;
-            pixel[1] = g.clamp(0, 255) as u8;
-            pixel[2] = b.clamp(0, 255) as u8;
-            pixel[3] = 255;
-        }
-    }
+    // The planes hold `stride` bytes per row but the last row, which may end
+    // right after its last pixel.
+    let (y_plane, u_plane, v_plane) = unsafe {
+        (
+            std::slice::from_raw_parts(image.planes[0] as *const u8, y_len),
+            std::slice::from_raw_parts(image.planes[1] as *const u8, chroma_len.0),
+            std::slice::from_raw_parts(image.planes[2] as *const u8, chroma_len.1),
+        )
+    };
 
     Ok(Some(DecodedFrame {
-        width: width as i32,
-        height: height as i32,
-        rgba,
+        width: i32::try_from(width).map_err(|e| e.to_string())?,
+        height: i32::try_from(height).map_err(|e| e.to_string())?,
+        rgba: layout.to_rgba(y_plane, u_plane, v_plane),
     }))
+}
+
+/// The size and the row strides of an I420 image, whose chroma planes have
+/// half the width and the height of the luma plane, rounded up.
+struct I420Layout {
+    width: usize,
+    height: usize,
+    y_stride: usize,
+    u_stride: usize,
+    v_stride: usize,
+}
+
+impl I420Layout {
+    fn chroma_size(&self) -> (usize, usize) {
+        (self.width.div_ceil(2), self.height.div_ceil(2))
+    }
+
+    /// The lengths of the luma plane and of the two chroma planes.
+    fn plane_lengths(&self) -> Result<(usize, (usize, usize)), String> {
+        let (chroma_width, chroma_height) = self.chroma_size();
+        if self.y_stride < self.width
+            || self.u_stride < chroma_width
+            || self.v_stride < chroma_width
+        {
+            return Err("plane stride shorter than a row".to_owned());
+        }
+
+        let plane_len = |stride: usize, row_len: usize, rows: usize| {
+            if rows == 0 {
+                return Some(0);
+            }
+            stride.checked_mul(rows - 1)?.checked_add(row_len)
+        };
+        let overflow = || "image too large".to_owned();
+
+        Ok((
+            plane_len(self.y_stride, self.width, self.height).ok_or_else(overflow)?,
+            (
+                plane_len(self.u_stride, chroma_width, chroma_height).ok_or_else(overflow)?,
+                plane_len(self.v_stride, chroma_width, chroma_height).ok_or_else(overflow)?,
+            ),
+        ))
+    }
+
+    /// Converts planes of the lengths of [`Self::plane_lengths`] to RGBA.
+    fn to_rgba(&self, y_plane: &[u8], u_plane: &[u8], v_plane: &[u8]) -> Vec<u8> {
+        let width = self.width;
+        let (chroma_width, _) = self.chroma_size();
+        let mut rgba = vec![0_u8; width * self.height * 4];
+
+        for (row, pixels) in rgba.chunks_exact_mut(width * 4).enumerate() {
+            let y_row = &y_plane[row * self.y_stride..][..width];
+            let u_row = &u_plane[row / 2 * self.u_stride..][..chroma_width];
+            let v_row = &v_plane[row / 2 * self.v_stride..][..chroma_width];
+
+            for (col, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let y = y_row[col] as i32;
+                let u = u_row[col / 2] as i32 - 128;
+                let v = v_row[col / 2] as i32 - 128;
+
+                let (r, g, b) = (
+                    y + ((11_882 * v) >> 16),
+                    y - ((6_081 * u) >> 16) - ((12_396 * v) >> 16),
+                    y + ((30_807 * u) >> 16),
+                );
+
+                pixel[0] = r.clamp(0, 255) as u8;
+                pixel[1] = g.clamp(0, 255) as u8;
+                pixel[2] = b.clamp(0, 255) as u8;
+                pixel[3] = 255;
+            }
+        }
+
+        rgba
+    }
 }
 
 fn error_message(result: vpx_sys::vpx_codec_err_t) -> String {
@@ -596,6 +657,43 @@ mod tests {
 
         worker.join().unwrap();
         result
+    }
+
+    /// The rows of the chroma planes of an odd width are rounded up, and the
+    /// last row of a plane may end right after its pixels: the conversion
+    /// reads within planes of exactly that size (it read `width / 2 + 1`
+    /// chroma bytes per row before).
+    #[test]
+    fn converts_tightly_packed_planes() {
+        for (width, height) in [(4, 4), (5, 3), (1, 1), (6, 2)] {
+            let layout = I420Layout {
+                width,
+                height,
+                y_stride: width,
+                u_stride: width.div_ceil(2),
+                v_stride: width.div_ceil(2),
+            };
+            let (y_len, (u_len, v_len)) = layout.plane_lengths().unwrap();
+            assert_eq!(y_len, width * height);
+            assert_eq!(u_len, width.div_ceil(2) * height.div_ceil(2));
+            assert_eq!(v_len, u_len);
+
+            let rgba = layout.to_rgba(&vec![255; y_len], &vec![128; u_len], &vec![128; v_len]);
+            assert_eq!(rgba.len(), width * height * 4);
+            assert!(rgba.iter().all(|&b| b == 255), "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn rejects_short_strides() {
+        let layout = I420Layout {
+            width: 4,
+            height: 2,
+            y_stride: 4,
+            u_stride: 1,
+            v_stride: 2,
+        };
+        assert!(layout.plane_lengths().is_err());
     }
 
     #[test]

@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "tdlib-rs"
-version = "1.4.0"
+version = "1.5.0"
 authors = [
     "Federico Bruzzone <federico.bruzzone.i@gmail.com>",
     "Andrea Longoni",
@@ -45,10 +45,11 @@ features = [
 ]
 
 [package.metadata.system-deps]
-tdjson = "1.8.65"
+tdjson = "1.8.19"
 
 [features]
 bots-only-api = []
+build-script = []
 default = []
 docs = []
 download-tdlib = [
@@ -56,8 +57,11 @@ download-tdlib = [
     "dep:zip",
 ]
 local-tdlib = []
-pkg-config = ["dep:system-deps"]
-static = []
+pkg-config = [
+    "dep:system-deps",
+    "dep:pkg-config",
+]
+static = ["dep:pkg-config"]
 
 [lib]
 name = "tdlib_rs"
@@ -83,6 +87,10 @@ version = "0.4"
 [dependencies.once_cell]
 version = "1"
 
+[dependencies.pkg-config]
+version = "0.3"
+optional = true
+
 [dependencies.serde]
 version = "1"
 features = ["derive"]
@@ -102,7 +110,7 @@ version = "3"
 optional = true
 
 [dependencies.zip]
-version = "8"
+version = "9"
 optional = true
 
 [dev-dependencies.tokio]
@@ -114,20 +122,24 @@ features = [
     "time",
 ]
 
+[build-dependencies.pkg-config]
+version = "0.3"
+optional = true
+
 [build-dependencies.system-deps]
 version = "7"
 optional = true
 
 [build-dependencies.tdlib-rs-gen]
-version = "1.4.0"
+version = "1.5.0"
 
 [build-dependencies.tdlib-rs-parser]
-version = "1.4.0"
+version = "1.5.0"
 
 [build-dependencies.ureq]
 version = "3"
 optional = true
 
 [build-dependencies.zip]
-version = "8"
+version = "9"
 optional = true

@@ -34,7 +34,44 @@ else
   message('Building in debug mode')
 endif
 
+# Select how TDLib is located at build time.
+# - "pkg-config" (default): locates a system-installed TDLib via pkg-config
+#   (offline; distributions, and the Flatpak, which builds its own TDLib).
+# - "local-tdlib": the TDLib installed into local-tdlib-path (offline; the
+#   Flatpak, and a single binary with -Dtdlib-static=true).
+# - "download-tdlib": fetches a prebuilt TDLib binary from GitHub (needs network).
+#
+# Select where tlottie, the renderer of animated stickers, comes from.
+# - "system" (default): the system libtlottie, found with pkg-config.
+# - "bundled": the tlottie crate, built into the binary.
+#
+# The default features of Cargo.toml (a self-contained binary) are not used,
+# so that both choices are explicit.
+if get_option('tdlib-backend') == 'pkg-config'
+  tdlib_feature = 'pkg-config'
+elif get_option('tdlib-backend') == 'local-tdlib'
+  tdlib_feature = 'local-tdlib'
+else
+  tdlib_feature = 'download-tdlib'
+endif
+if get_option('tdlib-static')
+  tdlib_feature += ',static-tdlib'
+endif
+if get_option('sticker-renderer') == 'system'
+  renderer_feature = 'tlottie'
+else
+  renderer_feature = 'tlottie-bundled'
+endif
+cargo_features = [
+  '--no-default-features',
+  '--features', tdlib_feature + ',' + renderer_feature,
+]
+cargo_options += cargo_features
+
 cargo_env = [ 'CARGO_HOME=' + meson.project_build_root() / 'cargo-home' ]
+if get_option('tdlib-backend') == 'local-tdlib'
+  cargo_env += [ 'LOCAL_TDLIB_PATH=' + local_tdlib_path ]
+endif
 
 custom_target(
   'cargo-build',
@@ -66,15 +103,14 @@ test (
     'clippy',
     '--manifest-path=@0@'.format(manifest_path),
     '--target-dir=@0@'.format(cargo_target_dir),
+    cargo_features,
     '--',
     '-D',
     'warnings',
   ],
   # PATH and LIBCLANG_PATH come from the environment (the build-options of
-  # the Flatpak manifest, or the Nix development shell).
-  env: [
-    'CARGO_HOME=@0@'.format(cargo_home),
-  ],
+  # the Flatpak manifest, or the environment of the build).
+  env: cargo_env,
   timeout: 300, # Give cargo more time
 )
 
@@ -106,12 +142,12 @@ test(
     'test',
     '--manifest-path=@0@'.format(manifest_path),
     '--target-dir=@0@'.format(meson.project_build_root() / 'src'),
+    cargo_features,
     '--',
     '--test-threads=1',
     '--nocapture',
   ],
-  env: [
-    'CARGO_HOME=@0@'.format(cargo_home),
+  env: cargo_env + [
     'PAPER_PLANE_RESOURCES=@0@'.format(meson.project_build_root() / 'data' / 'resources' / 'resources.gresource'),
     'PAPER_PLANE_UI_RESOURCES=@0@'.format(meson.current_build_dir() / 'ui' / 'ui-resources.gresource'),
     'PAPER_PLANE_SCHEMA_DIR=@0@'.format(meson.project_build_root() / 'data'),

@@ -22,6 +22,22 @@ use crate::utils;
 
 const PHOTO_MIME_TYPES: &[&str] = &["image/png", "image/jpeg"];
 
+/// The file extension of a photo pasted from the clipboard, by its mime type.
+fn clipboard_image_extension(mime: &str) -> Option<&'static str> {
+    match mime {
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        _ => None,
+    }
+}
+
+/// The path of a file to send, which TDLib takes as a UTF-8 string: `None`
+/// for a file without a local path (a remote location) or with a path that is
+/// not UTF-8.
+fn local_utf8_path(file: &gio::File) -> Option<String> {
+    file.path()?.into_os_string().into_string().ok()
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum ChatActionBarState {
     #[default]
@@ -466,10 +482,18 @@ impl ChatActionBar {
                 match message.content().0 {
                     tdlib::enums::MessageContent::MessageText(data) => {
                         utils::block_on(async move {
-                            let tdlib::enums::FormattedText::FormattedText(markdown_text) =
-                                tdlib::functions::get_markdown_text(data.text, client_id)
-                                    .await
-                                    .unwrap();
+                            let markdown_text = match tdlib::functions::get_markdown_text(
+                                data.text.clone(),
+                                client_id,
+                            )
+                            .await
+                            {
+                                Ok(tdlib::enums::FormattedText::FormattedText(text)) => text,
+                                Err(e) => {
+                                    log::warn!("Failed to get the Markdown of a message: {e:?}");
+                                    data.text
+                                }
+                            };
 
                             self.imp()
                                 .message_entry
@@ -541,7 +565,13 @@ impl ChatActionBar {
         dialog.set_filters(Some(&filters));
 
         if let Ok(file) = dialog.open_future(Some(&parent)).await {
-            let path = file.path().unwrap().to_str().unwrap().to_string();
+            let Some(path) = local_utf8_path(&file) else {
+                log::warn!(
+                    "Cannot send {}: not a local file with a UTF-8 path",
+                    file.uri()
+                );
+                return;
+            };
             let chat = self.chat().unwrap();
 
             ui::SendMediaWindow::new(
@@ -728,7 +758,9 @@ impl ChatActionBar {
             }
         }
     }
+}
 
+impl ChatActionBar {
     fn load_draft_message(&self, message: model::BoxedDraftMessage) {
         let imp = self.imp();
 
@@ -805,11 +837,8 @@ impl ChatActionBar {
             .read_future(PHOTO_MIME_TYPES, glib::Priority::DEFAULT)
             .await
         {
-            let extension = match mime.as_str() {
-                "image/png" => "png",
-                "image/jpg" => "jpg",
-                _ => unreachable!(),
-            };
+            let extension = clipboard_image_extension(&mime)
+                .ok_or_else(|| anyhow!("Unsupported clipboard image mime type: {mime}"))?;
 
             let temp_dir = utils::temp_dir()
                 .ok_or_else(|| anyhow!("The temporary directory doesn't exist"))?;
@@ -818,7 +847,10 @@ impl ChatActionBar {
             save_stream_to_file(stream, &path).await?;
 
             let parent = self.root().and_downcast().unwrap();
-            let path = path.to_str().unwrap().to_string();
+            let path = path
+                .to_str()
+                .ok_or_else(|| anyhow!("The temporary path {path:?} is not UTF-8"))?
+                .to_owned();
             ui::SendMediaWindow::new(
                 &parent,
                 &chat,
@@ -1112,4 +1144,38 @@ pub(crate) fn gtk_check() {
             Some(gettext("Unmute").as_str())
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_pasted_photo_type_has_an_extension() {
+        // The clipboard is read for PHOTO_MIME_TYPES, so each of them has to
+        // be handled: a JPEG used to hit unreachable!() ("image/jpg").
+        for mime in PHOTO_MIME_TYPES {
+            assert!(clipboard_image_extension(mime).is_some(), "{mime}");
+        }
+        assert_eq!(clipboard_image_extension("image/jpeg"), Some("jpg"));
+        assert_eq!(clipboard_image_extension("image/gif"), None);
+    }
+
+    /// A picked file used to be unwrapped as a local UTF-8 path, which
+    /// panicked on a remote file and on a file name that is not UTF-8.
+    #[test]
+    fn only_local_utf8_paths_are_sent() {
+        use std::os::unix::ffi::OsStrExt;
+
+        assert_eq!(
+            local_utf8_path(&gio::File::for_path("/tmp/photo.png")).as_deref(),
+            Some("/tmp/photo.png")
+        );
+        let not_utf8 = std::ffi::OsStr::from_bytes(b"/tmp/\xffphoto.png");
+        assert_eq!(local_utf8_path(&gio::File::for_path(not_utf8)), None);
+        assert_eq!(
+            local_utf8_path(&gio::File::for_uri("https://example.org/photo.png")),
+            None
+        );
+    }
 }

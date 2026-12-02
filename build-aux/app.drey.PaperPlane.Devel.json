@@ -15,7 +15,6 @@
         "--share=network",
         "--share=ipc",
         "--device=dri",
-        "--env=GSK_RENDERER=gl",
         "--env=G_MESSAGES_DEBUG=none",
         "--env=RUST_BACKTRACE=1"
     ],
@@ -37,21 +36,6 @@
     ],
     "modules": [
         {
-            "name": "rlottie",
-            "buildsystem": "meson",
-            "config-opts": [
-                "-Dexample=false",
-                "-Dwerror=false"
-            ],
-            "sources": [
-                {
-                    "type": "git",
-                    "url": "https://github.com/paper-plane-developers/rlottie",
-                    "branch": "main"
-                }
-            ]
-        },
-        {
             "name": "tdlib",
             "buildsystem": "cmake-ninja",
             "builddir": true,
@@ -62,7 +46,7 @@
                 {
                     "type": "git",
                     "url": "https://github.com/tdlib/td.git",
-                    "commit": "a8f21f5230172634becc1739050ef23ecd6ea291"
+                    "commit": "f10611ee1f03f91ddae8185483a1ccfd3d664668"
                 }
             ]
         },
@@ -104,6 +88,9 @@
             "run-tests": false,
             "config-opts": [
                 "-Dprofile=development",
+                "-Dtdlib-backend=local-tdlib",
+                "-Dlocal-tdlib-path=/app",
+                "-Dsticker-renderer=bundled",
                 "--libdir=lib"
             ],
             "sources": [

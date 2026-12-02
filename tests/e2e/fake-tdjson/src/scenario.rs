@@ -55,6 +55,9 @@ fn default_now() -> i32 {
 pub struct Person {
     pub id: i64,
     pub name: String,
+    /// A public chat that is a channel (a supergroup) instead of a user.
+    #[serde(default)]
+    pub channel: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -120,6 +123,10 @@ pub struct MessageSpec {
     /// The forum topic of the message (the General one when omitted).
     #[serde(default)]
     pub topic: Option<i32>,
+    /// An animated emoji (`text` is the emoji), as TDLib sends a message of
+    /// a single emoji.
+    #[serde(default)]
+    pub animated_emoji: bool,
     /// The message of the same chat that this one replies to.
     #[serde(default)]
     pub reply_to: Option<i64>,
@@ -262,6 +269,8 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         is_translatable: false,
         is_marked_as_unread: false,
         view_as_topics: false,
+        #[cfg(tdlib_1_8_69)]
+        has_welcome_messages: false,
         has_scheduled_messages: false,
         can_be_deleted_only_for_self: true,
         can_be_deleted_for_all_users: true,
@@ -293,6 +302,8 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         pending_join_requests: None,
         reply_markup_message_id: 0,
         draft_message: None,
+        #[cfg(tdlib_1_8_71)]
+        text_composition_parameters: None,
         client_data: String::new(),
     }
 }
@@ -404,6 +415,8 @@ pub fn text_message(
     types::Message {
         id,
         sender_id: enums::MessageSender::User(types::MessageSenderUser { user_id: sender_id }),
+        #[cfg(tdlib_1_8_69)]
+        receiver_id: None,
         chat_id,
         sending_state,
         scheduling_state: None,
@@ -414,7 +427,10 @@ pub fn text_message(
         has_timestamped_media: false,
         is_channel_post: false,
         is_paid_star_suggested_post: false,
+        #[cfg(not(tdlib_1_8_69))]
         is_paid_ton_suggested_post: false,
+        #[cfg(tdlib_1_8_69)]
+        is_paid_gram_suggested_post: false,
         contains_unread_mention: false,
         contains_unread_poll_votes: false,
         date,
@@ -449,6 +465,8 @@ pub fn text_message(
             link_preview: None,
             link_preview_options: None,
         }),
+        #[cfg(tdlib_1_8_69)]
+        ephemeral_content: None,
         reply_markup: None,
     }
 }
@@ -496,6 +514,8 @@ pub fn message_properties(
         can_report_reactions: false,
         can_report_supergroup_spam: false,
         can_set_fact_check: false,
+        #[cfg(tdlib_1_8_69)]
+        custom_emoji_ids: vec![],
         has_protected_content_by_current_user: false,
         has_protected_content_by_other_user: false,
         need_show_statistics: false,
@@ -625,6 +645,51 @@ pub fn unlisted_chat(person: &Person) -> types::Chat {
     chat
 }
 
+/// The chat id of the channel of a public [`Person`] with `channel` set.
+pub fn channel_chat_id(person: &Person) -> i64 {
+    -1_000_000_000_000 - person.id
+}
+
+/// The supergroup and the chat (not in any chat list) of a public channel.
+pub fn channel(person: &Person) -> (types::Supergroup, types::Chat) {
+    let supergroup = types::Supergroup {
+        id: person.id,
+        usernames: None,
+        date: 0,
+        status: enums::ChatMemberStatus::Left,
+        member_count: 1000,
+        boost_level: 0,
+        has_automatic_translation: false,
+        has_linked_chat: false,
+        has_location: false,
+        sign_messages: false,
+        show_message_sender: false,
+        join_to_send_messages: false,
+        join_by_request: false,
+        is_slow_mode_enabled: false,
+        is_channel: true,
+        is_broadcast_group: false,
+        is_forum: false,
+        is_direct_messages_group: false,
+        is_administered_direct_messages_group: false,
+        verification_status: None,
+        has_direct_messages_group: false,
+        has_forum_tabs: false,
+        #[cfg(tdlib_1_8_71)]
+        has_forum_sidebar: false,
+        restriction_info: None,
+        paid_message_star_count: 0,
+        active_story_state: None,
+    };
+    let mut chat = unlisted_chat(person);
+    chat.id = channel_chat_id(person);
+    chat.r#type = enums::ChatType::Supergroup(types::ChatTypeSupergroup {
+        supergroup_id: person.id,
+        is_channel: true,
+    });
+    (supergroup, chat)
+}
+
 /// The reaction type of a key of a [`ReactionSpec`].
 pub fn reaction_type(key: &str) -> enums::ReactionType {
     if key == "⭐" {
@@ -678,6 +743,51 @@ pub fn available_reactions() -> types::AvailableReactions {
         are_tags: false,
         unavailability_reason: None,
     }
+}
+
+/// The Fitzpatrick type (2..6) of the skin tone modifier an emoji ends
+/// with, 0 without one, as `get_fitzpatrick_modifier()` of TDLib finds it.
+pub fn fitzpatrick_type(emoji: &str) -> i32 {
+    match emoji.trim_end_matches('\u{FE0F}').chars().next_back() {
+        Some(modifier @ '\u{1F3FB}'..='\u{1F3FF}') => modifier as i32 - 0x1F3FB + 2,
+        _ => 0,
+    }
+}
+
+/// A message of a single emoji. The fake has no stickers for the skin tones,
+/// so, as TDLib does then, the sticker is the one of the emoji without the
+/// modifier, and the modifier is in `fitzpatrick_type`.
+pub fn animated_emoji_content(file_id: i32, size: i64, emoji: &str) -> enums::MessageContent {
+    let fitzpatrick_type = fitzpatrick_type(emoji);
+    let base = if fitzpatrick_type == 0 {
+        emoji
+    } else {
+        let emoji = emoji.trim_end_matches('\u{FE0F}');
+        &emoji[..emoji.len() - '\u{1F3FB}'.len_utf8()]
+    };
+    enums::MessageContent::MessageAnimatedEmoji(types::MessageAnimatedEmoji {
+        animated_emoji: types::AnimatedEmoji {
+            sticker: Some(types::Sticker {
+                id: file_id.into(),
+                set_id: 1,
+                width: 512,
+                height: 512,
+                emoji: base.to_owned(),
+                format: enums::StickerFormat::Tgs,
+                full_type: enums::StickerFullType::Regular(types::StickerFullTypeRegular {
+                    premium_animation: None,
+                }),
+                thumbnail: None,
+                sticker: file(file_id, None, size),
+            }),
+            sticker_width: 512,
+            sticker_height: 512,
+            fitzpatrick_type,
+            sound: None,
+            is_regular_emoji: true,
+        },
+        emoji: emoji.to_owned(),
+    })
 }
 
 pub fn voice_note_content(file_id: i32, duration: i32, caption: &str) -> enums::MessageContent {

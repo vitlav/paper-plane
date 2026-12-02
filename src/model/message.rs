@@ -31,7 +31,7 @@ impl MessageSender {
 
         let session = chat.session_();
         match sender {
-            User(data) => Self::User(session.user(data.user_id)),
+            User(data) => Self::User(session.user_or_fetch(data.user_id)),
             Chat(data) => Self::Chat(session.try_chat(data.chat_id).unwrap_or_else(|| {
                 log::warn!(
                     "Unknown sender chat {} in chat {}, showing the chat itself",
@@ -464,8 +464,9 @@ pub(crate) fn reaction_type_from_key(key: &str) -> tdlib::enums::ReactionType {
 
 #[cfg(test)]
 mod reaction_tests {
-    use super::*;
     use tdlib::enums::ReactionType;
+
+    use super::*;
 
     fn emoji(emoji: &str) -> ReactionType {
         ReactionType::Emoji(tdlib::types::ReactionTypeEmoji {

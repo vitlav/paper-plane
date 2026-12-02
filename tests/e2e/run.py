@@ -28,6 +28,10 @@ import time
 APP_ID = "app.drey.PaperPlane.Devel"
 OBJECT_PATH = "/app/drey/PaperPlane/Devel"
 SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
+# Criticals of any library, and warnings of GTK, libadwaita and GObject (a
+# deprecated resource, a wrong property), fail a test. Warnings of GDK are
+# about the test display and the portals of the test session.
+GLIB_PROBLEMS = re.compile(r"[\w-]+-CRITICAL \*\*|\b(Gtk|Adwaita|GLib-GObject)-WARNING \*\*")
 
 
 class Failure(Exception):
@@ -72,7 +76,7 @@ class App:
                 "RUST_LOG": env.get("RUST_LOG", "info"),
             }
         )
-        # A Devel build installed into a prefix (not wrapped by Nix) finds
+        # A Devel build installed into a prefix finds
         # its compiled schema there.
         schemas = pathlib.Path(args.app).resolve().parent.parent / "share/glib-2.0/schemas"
         if (schemas / "gschemas.compiled").exists():
@@ -122,13 +126,15 @@ class App:
         path.unlink(missing_ok=True)
         self.action("auto-state")
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
-        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": []}
+        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {}}
         for line in text.splitlines():
             fields = line.split("\t")
             if fields[0] == "message":
                 state["messages"].append((int(fields[1]), fields[2]))
             elif fields[0] in ("reactions", "can-edit"):
                 state[fields[0]][int(fields[1])] = fields[2]
+            elif fields[0] == "animation":
+                state["animations"][int(fields[1])] = fields[2]
             elif fields[0] == "reply":
                 state["reply"].append(fields[1])
             elif fields[0] == "search":
@@ -322,6 +328,30 @@ def test_survives_failing_view_messages(app):
     app.quit()
 
 
+def test_survives_failing_open_and_close_chat(app):
+    """TDLib rejects openChat and closeChat for a chat it no longer knows;
+    the result was unwrapped, so opening or leaving such a chat aborted."""
+    app.wait_until_logged_in()
+    app.open_chat(1001)
+    app.wait_for("the openChat request", lambda: app.requests("openChat"))
+    app.open_chat(1002)
+    app.wait_for("the closeChat request", lambda: app.requests("closeChat"))
+    time.sleep(1)
+    app.assert_alive()
+    app.quit()
+
+
+def test_survives_failing_get_me(app):
+    """TDLib rejects getMe after authorizationStateReady; its result was
+    unwrapped, so the application aborted right after the start."""
+    app.wait_for("the application on the bus", app._registered)
+    app.wait_for("the getMe request", lambda: app.requests("getMe"))
+    time.sleep(1)
+    app.assert_alive()
+    assert app.state().get("client-state", [""])[0] != "ClientStateSession"
+    app.quit()
+
+
 def test_survives_unsupported_auth_state(app):
     """TDLib asks for a login email address, which Paper Plane does not
     implement; it used to abort (unreachable!) and must keep running."""
@@ -411,6 +441,26 @@ def test_media_replies_reactions_and_permissions(app):
     app.action("auto-message-menu", "int64 3")
     app.wait_for("the menu with its reactions", lambda: (app.out / "message-menu.png").exists())
     assert app.requests("getMessageAvailableReactions")[-1]["request"]["message_id"] == 3
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_animated_emoji_have_skin_tones(app):
+    """A single emoji with a skin tone modifier is the animation of the emoji
+    without it, which TDLib sends with the Fitzpatrick type of the modifier
+    (animatedEmoji.fitzpatrick_type); it is drawn with that skin tone, as
+    Telegram Desktop does."""
+    app.wait_until_logged_in()
+    app.open_chat(1004)
+    app.wait_for(
+        "the animations of the three emoji",
+        lambda: len(app.state()["animations"]) == 3,
+    )
+    assert app.state()["animations"] == {1: "none", 2: "Type6", 3: "Type3"}
+    stickers = {r["request"]["file_id"] for r in app.requests("downloadFile")}
+    assert len(stickers) == 3, stickers
+    app.screenshot("animated-emoji")
 
     app.quit()
     app.assert_all_requests_supported()
@@ -634,15 +684,22 @@ def test_scroll_down_jumps_to_the_first_unread(app):
 
 def test_search_finds_chats_contacts_and_public_chats(app):
     """The sidebar search asks TDLib for local and server chats, contacts
-    and public chats, and lists them by section (c7e6d966)."""
+    and public chats, and lists them by section (c7e6d966).
+
+    The public chats are new to the app: as TDLib does, the fake sends their
+    updateUser, updateSupergroup and updateNewChat right before the reply
+    that names them, and all of them are listed (the reply used to overtake
+    the updates, and a found chat was then left out)."""
     app.wait_until_logged_in()
     app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
     app.action("auto-search", "'alice'")
     state = app.wait_for(
         "the search results",
-        lambda: (s := app.state()) and "Alice News" in s.get("search-results", []) and s,
+        lambda: (s := app.state()) and "#Global" in s.get("search-results", []) and s,
     )
     results = state["search-results"]
+    assert "Alice News" in results, results
+    assert "Alice Channel" in results, results
     assert "Alice Example" in results, results
     assert "Bob Example" not in results, results
     # Alice's chat is found locally, so the server and contact searches do
@@ -1069,9 +1126,12 @@ TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
     ("survives-failing-view-messages", "view-messages-fails.json", test_survives_failing_view_messages),
+    ("survives-failing-open-and-close-chat", "open-chat-fails.json", test_survives_failing_open_and_close_chat),
+    ("survives-failing-get-me", "get-me-fails.json", test_survives_failing_get_me),
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
+    ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
@@ -1090,14 +1150,26 @@ TESTS = [
 ]
 
 
+def linked_tdlib_version(app):
+    """The version in the libtdjson.so.<version> the binary needs, if found."""
+    try:
+        dynamic = subprocess.run(["readelf", "-d", app], capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    match = re.search(r"\[libtdjson\.so\.([0-9.]+)\]", dynamic)
+    return match.group(1) if match else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", required=True, help="the Devel paper-plane binary")
     parser.add_argument("--fake-lib", required=True, help="the fake libtdjson.so")
-    parser.add_argument("--tdlib-version", default="1.8.65", help="the TDLib the app links")
+    parser.add_argument("--tdlib-version", help="the TDLib the app links (default: from the binary, else 1.8.65)")
     parser.add_argument("--artifacts", help="keep profiles, logs and screenshots here")
     parser.add_argument("-k", help="only run tests whose name contains this")
     args = parser.parse_args()
+    if not args.tdlib_version:
+        args.tdlib_version = linked_tdlib_version(args.app) or "1.8.65"
 
     failed = []
     for name, scenario, test in TESTS:
@@ -1117,6 +1189,9 @@ def main():
         panics = [l for l in log.splitlines() if "panicked" in l]
         if panics and not error:
             error = f"the application panicked: {panics[0]}"
+        problems = [l for l in log.splitlines() if GLIB_PROBLEMS.search(l)]
+        if problems and not error:
+            error = f"the application logged a GLib problem: {problems[0]}"
         if error:
             failed.append(name)
             print(f"FAIL {name}: {error}")

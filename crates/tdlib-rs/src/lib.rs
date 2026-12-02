@@ -8,26 +8,38 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 pub mod build;
+#[cfg(not(feature = "build-script"))]
 mod generated;
+#[cfg(not(feature = "build-script"))]
 mod observer;
+#[cfg(not(feature = "build-script"))]
 mod tdjson;
 
+#[cfg(not(feature = "build-script"))]
 pub use generated::{enums, functions, types};
 
+#[cfg(not(feature = "build-script"))]
 use enums::Update;
+#[cfg(not(feature = "build-script"))]
 use once_cell::sync::Lazy;
+#[cfg(not(feature = "build-script"))]
 use serde_json::Value;
+#[cfg(not(feature = "build-script"))]
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(not(feature = "build-script"))]
 static EXTRA_COUNTER: AtomicU32 = AtomicU32::new(0);
+#[cfg(not(feature = "build-script"))]
 static OBSERVER: Lazy<observer::Observer> = Lazy::new(observer::Observer::new);
 
+#[cfg(not(feature = "build-script"))]
 /// Create a TdLib client returning its id. Note that to start receiving
 /// updates for a client you need to send at least a request with it first.
 pub fn create_client() -> i32 {
     tdjson::create_client()
 }
 
+#[cfg(not(feature = "build-script"))]
 /// Receive a single update or response from TdLib. If it's an update, it
 /// returns a tuple with the `Update` and the associated `client_id`.
 /// Note that to start receiving updates for a client you need to send
@@ -58,6 +70,7 @@ pub fn receive() -> Option<(Update, i32)> {
     None
 }
 
+#[cfg(not(feature = "build-script"))]
 pub(crate) async fn send_request(client_id: i32, mut request: Value) -> Value {
     let extra = EXTRA_COUNTER.fetch_add(1, Ordering::Relaxed);
     request["@extra"] = serde_json::to_value(extra).unwrap();

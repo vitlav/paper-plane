@@ -46,7 +46,21 @@ pub(crate) fn output_dir() -> std::path::PathBuf {
     dir
 }
 
+/// Whether `name` names a file in the output directory: the names come from
+/// the callers of the actions (screenshots), so they must not reach out of it.
+fn is_artifact_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 fn write_artifact(name: &str, contents: &[u8]) {
+    if !is_artifact_name(name) {
+        log::warn!("automation: refusing to write the artifact {name:?}");
+        return;
+    }
     let path = output_dir().join(name);
     // Written to a temporary file first, so a driver polling for the file
     // never reads it half-written.
@@ -548,6 +562,19 @@ impl Application {
         }
 
         if let Some(history) = self.chat_history() {
+            // The shown animated stickers and emoji, with their skin tones.
+            for row in descendants::<ui::MessageRow>(history.upcast_ref()) {
+                let Ok(message) = row.message().downcast::<model::Message>() else {
+                    continue;
+                };
+                for animation in descendants::<rlt::Animation>(row.upcast_ref()) {
+                    let skin_tone = animation
+                        .skin_tone()
+                        .map_or_else(|| "none".to_owned(), |tone| format!("{tone:?}"));
+                    out.push_str(&format!("animation\t{}\t{skin_tone}\n", message.id()));
+                }
+            }
+
             let ids: Vec<String> = history
                 .selection()
                 .ids()
@@ -893,5 +920,27 @@ impl Application {
                 log::warn!("auto-submit-code failed: {e:?}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artifacts_stay_in_the_output_directory() {
+        assert!(is_artifact_name("profile-desktop.png"));
+        assert!(is_artifact_name("state.txt"));
+        for name in [
+            "",
+            "../x.png",
+            "/tmp/x.png",
+            "a/b.png",
+            ".hidden",
+            "..",
+            "x\\y",
+        ] {
+            assert!(!is_artifact_name(name), "{name:?}");
+        }
     }
 }

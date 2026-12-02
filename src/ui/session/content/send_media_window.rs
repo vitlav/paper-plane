@@ -210,28 +210,13 @@ impl SendMediaWindow {
                 caption,
             })
         } else {
-            // The photo is decoded in the background (see `new`), and it can
-            // be sent before that is done, e.g. with a quick click on a large
-            // photo: its size is then taken from decoding it here.
-            let paintable = match imp.picture.paintable() {
-                Some(paintable) => paintable,
-                None => match ui::texture_loader::decode(imp.path.get().unwrap()).await {
-                    Ok(texture) => {
-                        imp.picture.set_paintable(Some(&texture));
-                        texture.upcast()
-                    }
-                    Err(e) => {
-                        log::warn!("Failed to load the photo to send: {e}");
-                        imp.toast_overlay.add_toast(
-                            adw::Toast::builder()
-                                .title(gettextrs::gettext("Could not load the photo"))
-                                .timeout(3)
-                                .priority(adw::ToastPriority::High)
-                                .build(),
-                        );
-                        return;
-                    }
-                },
+            // The photo is decoded off the main thread and may not be shown
+            // yet: then its size is read from the header of the file, or
+            // left to TDLib to find out (0 = unknown).
+            let (width, height) = match imp.picture.paintable() {
+                Some(paintable) => (paintable.intrinsic_width(), paintable.intrinsic_height()),
+                None => gtk::gdk_pixbuf::Pixbuf::file_info(imp.path.get().unwrap())
+                    .map_or((0, 0), |(_, width, height)| (width, height)),
             };
 
             InputMessageContent::InputMessagePhoto(InputMessagePhoto {
@@ -240,8 +225,8 @@ impl SendMediaWindow {
                     thumbnail: None,
                     video: None,
                     added_sticker_file_ids: vec![],
-                    width: paintable.intrinsic_width(),
-                    height: paintable.intrinsic_height(),
+                    width,
+                    height,
                 },
                 caption,
                 show_caption_above_media: false,

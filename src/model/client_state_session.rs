@@ -163,7 +163,12 @@ impl ClientStateSession {
     fn chat_of_update(&self, id: ChatId, update: &tdlib::enums::Update) -> Option<model::Chat> {
         let chat = self.try_chat(id);
         if chat.is_none() {
-            log::warn!("Dropping an update for the unknown chat {id}: {update:?}");
+            // Only the kind of the update: its contents can be the text of a
+            // message, which has no place in the log.
+            log::warn!(
+                "Dropping an {} for the unknown chat {id}",
+                update_kind(update)
+            );
         }
         chat
     }
@@ -185,13 +190,49 @@ impl ClientStateSession {
         }
     }
 
-    /// Returns the `model::User` of the specified id. Panics if the user is not present.
+    /// Returns the `model::User` of the specified id, or `None` if the user
+    /// has not been loaded yet.
+    pub(crate) fn try_user(&self, user_id: UserId) -> Option<model::User> {
+        self.imp().users.borrow().get(&user_id).cloned()
+    }
+
+    /// Returns the `model::User` of the specified id, inserting a placeholder and
+    /// fetching the real user from TDLib in the background if it is not yet
+    /// cached.
     ///
-    /// Note that TDLib guarantees that types are always returned before their ids,
-    /// so if you use an id returned by TDLib, it should be expected that the
-    /// relative `model::User` exists in the list.
-    pub(crate) fn user(&self, user_id: UserId) -> model::User {
-        self.imp().users.borrow().get(&user_id).unwrap().clone()
+    /// The "types are returned before their ids" guarantee holds for the update
+    /// stream, but not always for results of direct requests such as
+    /// `getChatHistory`, which can reference a sender that has not been pushed to
+    /// the client yet. A placeholder keeps message construction from
+    /// panicking on a not-yet-known sender.
+    pub(crate) fn user_or_fetch(&self, user_id: UserId) -> model::User {
+        if let Some(user) = self.try_user(user_id) {
+            return user;
+        }
+
+        log::warn!("User {user_id} referenced before being loaded; fetching it");
+
+        let placeholder = model::User::new_placeholder(self, user_id);
+        self.imp()
+            .users
+            .borrow_mut()
+            .insert(user_id, placeholder.clone());
+
+        let client_id = self.client_().id();
+        utils::spawn(clone!(
+            #[weak(rename_to = session)]
+            self,
+            async move {
+                match tdlib::functions::get_user(user_id, client_id).await {
+                    Ok(tdlib::enums::User::User(td_user)) => {
+                        session.upsert_user(td_user);
+                    }
+                    Err(e) => log::warn!("Failed to fetch user {user_id}: {e:?}"),
+                }
+            }
+        ));
+
+        placeholder
     }
 
     /// Returns the `model::BasicGroup` of the specified id. Panics if the basic group is not present.
@@ -247,7 +288,11 @@ impl ClientStateSession {
 
         result.map(|data| {
             let tdlib::enums::Users::Users(users) = data;
-            users.user_ids.into_iter().map(|id| self.user(id)).collect()
+            users
+                .user_ids
+                .into_iter()
+                .map(|id| self.user_or_fetch(id))
+                .collect()
         })
     }
 
@@ -573,7 +618,7 @@ impl ClientStateSession {
                     Entry::Occupied(entry) => entry.get().update(data.secret_chat),
                     Entry::Vacant(entry) => {
                         entry.insert(model::SecretChat::new(
-                            self.user(data.secret_chat.user_id),
+                            self.user_or_fetch(data.secret_chat.user_id),
                             data.secret_chat,
                         ));
                     }
@@ -629,12 +674,21 @@ impl ClientStateSession {
             User(data) => {
                 self.upsert_user(data.user);
             }
-            UserStatus(data) => {
-                self.user(data.user_id).update_status(data.status);
-            }
+            UserStatus(data) => match self.try_user(data.user_id) {
+                Some(user) => user.update_status(data.status),
+                None => log::warn!("Dropping the status of the unknown user {}", data.user_id),
+            },
             _ => {}
         }
     }
+}
+
+/// The name of the kind of an update, like "updateNewMessage", without its
+/// contents.
+fn update_kind(update: &tdlib::enums::Update) -> String {
+    let debug = format!("{update:?}");
+    let name = debug.split(['(', ' ', '{']).next().unwrap_or_default();
+    format!("update{name}")
 }
 
 #[cfg(test)]
@@ -717,6 +771,58 @@ mod tests {
             assert!(matches!(
                 built.forward_info().unwrap().origin(),
                 model::MessageForwardOrigin::HiddenUser { .. }
+            ));
+        });
+    }
+
+    #[test]
+    fn dropped_updates_are_logged_without_their_contents() {
+        let update = enums::Update::ChatTitle(types::UpdateChatTitle {
+            chat_id: UNKNOWN,
+            title: "a private title".to_owned(),
+        });
+        assert_eq!(update_kind(&update), "updateChatTitle");
+    }
+
+    /// The id of a user that no `updateUser` introduced.
+    const UNKNOWN_USER: UserId = 1_370_000_137;
+
+    /// A message of a sender that is not loaded yet (results of
+    /// getChatHistory can name one) is built with a placeholder user, which
+    /// is fetched meanwhile.
+    #[test]
+    fn messages_of_an_unknown_sender_are_built() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+
+            let mut td_message = message(ME, 1, DAY, 0, text("hello"));
+            td_message.sender_id = enums::MessageSender::User(types::MessageSenderUser {
+                user_id: UNKNOWN_USER,
+            });
+            let built = model::Message::new(&chat, td_message);
+
+            assert!(
+                matches!(built.sender(), model::MessageSender::User(u) if u.id() == UNKNOWN_USER)
+            );
+            assert!(session.try_user(UNKNOWN_USER).is_some());
+
+            // A status of a user that is not known is dropped, and a private
+            // chat with such a user gets a placeholder.
+            session.handle_update(enums::Update::UserStatus(types::UpdateUserStatus {
+                user_id: UNKNOWN_USER + 2,
+                status: enums::UserStatus::Empty,
+            }));
+            add_private_chat(&session, UNKNOWN_USER + 3, UNKNOWN_USER + 3, "Not loaded");
+            assert!(session.try_user(UNKNOWN_USER + 3).is_some());
+
+            // The same for the original sender of a forwarded message.
+            let mut td_message = message(ME, 2, DAY, 0, text("forwarded"));
+            td_message.forward_info = forwarded_from(UNKNOWN_USER + 1);
+            let built = model::Message::new(&chat, td_message);
+            assert!(matches!(
+                built.forward_info().unwrap().origin(),
+                model::MessageForwardOrigin::User(u) if u.id() == UNKNOWN_USER + 1
             ));
         });
     }

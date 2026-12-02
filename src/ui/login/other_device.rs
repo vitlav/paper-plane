@@ -141,12 +141,7 @@ impl OtherDevice {
                     let size = obj.imp().image.pixel_size() as usize;
                     let bytes_per_pixel = 3;
 
-                    let data_luma = qrcode_generator::to_image_from_str(
-                        data.0.link,
-                        qrcode_generator::QrCodeEcc::Low,
-                        size,
-                    )
-                    .unwrap();
+                    let data_luma = qr_code_luma(&data.0.link, size);
 
                     let bytes = glib::Bytes::from_owned(
                         // gdk::Texture only knows 3 byte color spaces, thus convert Luma.
@@ -166,5 +161,35 @@ impl OtherDevice {
                 }
             ))
             .bind(&*self.imp().image, "paintable", Some(self));
+    }
+}
+
+/// The QR code of a text as a `size` x `size` grayscale image, with a margin
+/// of one module.
+fn qr_code_luma(text: &str, size: usize) -> Vec<u8> {
+    let symbol = qrcode_generator::qr::Encoder::new(qrcode_generator::qr::ErrorCorrection::Low)
+        .encode_text(text)
+        .unwrap();
+    qrcode_generator::Renderer::new(&symbol, size)
+        .quiet_zone(1)
+        .to_luma8()
+        .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::qr_code_luma;
+
+    #[test]
+    fn qr_code_fills_the_image() {
+        let size = 200;
+        let link = "tg://login?token=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+        let luma = qr_code_luma(link, size);
+        assert_eq!(luma.len(), size * size);
+        // The corners are the quiet zone, the finder pattern is dark.
+        assert_eq!(luma[0], 255);
+        assert!(luma.contains(&0));
+        let row = &luma[size * (size / 2)..][..size];
+        assert!(row.contains(&0) && row.contains(&255));
     }
 }

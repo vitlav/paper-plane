@@ -1154,6 +1154,13 @@ impl ChatHistory {
             self.set_highlighted_message_id(0);
         }
 
+        // A scroll to the bottom of the previous history that has not
+        // reached it yet is over: the scroll handler, which ends it, ignores
+        // the scrolls while loading, and the growing rows of this history
+        // would otherwise keep scrolling it to the bottom, away from the
+        // message it is opened at.
+        imp.is_auto_scrolling.set(false);
+
         // Claim the loading flag synchronously, so that the scroll handler
         // can't start a concurrent load before the initial fill below had
         // a chance to run.
@@ -1577,7 +1584,11 @@ where
         #[weak]
         chat,
         async move {
-            op(chat.id(), chat.session_().client_().id()).await.unwrap();
+            // TDLib rejects openChat and closeChat for a chat that it no
+            // longer knows (deleted, left), which is no reason to abort.
+            if let Err(e) = op(chat.id(), chat.session_().client_().id()).await {
+                log::warn!("Failed to open or close chat {}: {e:?}", chat.id());
+            }
         }
     ));
 }

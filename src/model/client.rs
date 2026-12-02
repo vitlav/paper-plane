@@ -196,7 +196,7 @@ impl Client {
         .await
     }
 
-    fn set_state(&self, state: glib::Object) {
+    pub(super) fn set_state(&self, state: glib::Object) {
         if self.state().as_ref() == Some(&state) {
             return;
         }
@@ -273,19 +273,42 @@ impl Client {
                         #[weak(rename_to = obj)]
                         self,
                         async move {
-                            let tdlib::enums::User::User(me) =
-                                tdlib::functions::get_me(obj.id()).await.unwrap();
+                            let me = match tdlib::functions::get_me(obj.id()).await {
+                                Ok(tdlib::enums::User::User(me)) => me,
+                                Err(e) => {
+                                    // The client stays at the login state;
+                                    // the next authorizationStateReady (a
+                                    // restart) tries again.
+                                    log::error!(
+                                        "Failed to get the user of client {}: {e:?}",
+                                        obj.id()
+                                    );
+                                    return;
+                                }
+                            };
 
                             let state = model::ClientStateSession::new(&obj, me);
+                            // Notification groups are shown for the session,
+                            // so they are handed back once it is the state.
+                            let mut notification_groups = vec![];
                             while let Some(update) =
                                 obj.imp().queued_updates.borrow_mut().pop_front()
                             {
-                                state.handle_update(update);
+                                match update {
+                                    tdlib::enums::Update::NotificationGroup(_) => {
+                                        notification_groups.push(update)
+                                    }
+                                    update => state.handle_update(update),
+                                }
                             }
 
                             obj.set_state(state.upcast());
 
-                            obj.client_manager_().on_client_logged_in(&obj);
+                            let client_manager = obj.client_manager_();
+                            client_manager.on_client_logged_in(&obj);
+                            for update in notification_groups {
+                                client_manager.handle_update(update, obj.id());
+                            }
                         }
                     ));
                 }

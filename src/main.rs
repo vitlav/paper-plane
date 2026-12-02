@@ -1,7 +1,3 @@
-// TODO: This has been added because of the gettext macros. Remove this
-// when the macros are either fixed or removed (check #94).
-#![allow(clippy::format_push_string)]
-
 mod application;
 mod automation;
 mod ui;
@@ -33,6 +29,15 @@ pub(crate) static APPLICATION_OPTS: OnceLock<ApplicationOptions> = OnceLock::new
 pub(crate) static TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 fn main() -> glib::ExitCode {
+    // Prepare i18n before anything is translated, the descriptions of the
+    // command line options included, and before any other thread runs.
+    // SAFETY: no other thread runs yet, so nothing reads the environment or
+    // the locale while setlocale() changes them.
+    unsafe { gettextrs::setlocale(LocaleCategory::LcAll, "") };
+    gettextrs::bindtextdomain(config::GETTEXT_PACKAGE, config::LOCALEDIR)
+        .expect("Unable to bind the text domain");
+    gettextrs::textdomain(config::GETTEXT_PACKAGE).expect("Unable to switch to the text domain");
+
     let app = setup_cli(Application::default());
 
     // Command line handling
@@ -46,13 +51,6 @@ fn main() -> glib::ExitCode {
             adw::init().expect("Failed to init GTK/libadwaita");
             ui::init();
 
-            // Prepare i18n
-            gettextrs::setlocale(LocaleCategory::LcAll, "");
-            gettextrs::bindtextdomain(config::GETTEXT_PACKAGE, config::LOCALEDIR)
-                .expect("Unable to bind the text domain");
-            gettextrs::textdomain(config::GETTEXT_PACKAGE)
-                .expect("Unable to switch to the text domain");
-
             glib::set_application_name("Paper Plane");
 
             gio::resources_register(
@@ -64,10 +62,20 @@ fn main() -> glib::ExitCode {
                     .expect("Could not load UI gresource file"),
             );
 
-            let log_level = match dict.lookup::<String>("log-level").unwrap() {
-                Some(level) => log::Level::from_str(&level).expect("Error on parsing log-level"),
+            let log_level = match dict.lookup::<String>("log-level") {
+                Ok(Some(level)) => match log::Level::from_str(&level) {
+                    Ok(level) => level,
+                    Err(e) => {
+                        eprintln!("Invalid log level '{level}': {e}");
+                        return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
+                    }
+                },
                 // Standard log levels if not specified by user
-                None => log::Level::Warn,
+                Ok(None) => log::Level::Warn,
+                Err(e) => {
+                    eprintln!("Could not read log-level option: {e}");
+                    return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
+                }
             };
 
             let mut application_opts = ApplicationOptions::default();
@@ -79,8 +87,20 @@ fn main() -> glib::ExitCode {
                 application_opts.test_dc = true;
             }
 
-            let client_id = dict.lookup("client-id").unwrap();
-            let client_secret = dict.lookup("client-secret").unwrap();
+            let client_id = match dict.lookup("client-id") {
+                Ok(client_id) => client_id,
+                Err(e) => {
+                    log::error!("Could not read client-id option: {e}");
+                    return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
+                }
+            };
+            let client_secret = match dict.lookup("client-secret") {
+                Ok(client_secret) => client_secret,
+                Err(e) => {
+                    log::error!("Could not read client-secret option: {e}");
+                    return std::ops::ControlFlow::Break(glib::ExitCode::from(1));
+                }
+            };
 
             match (client_id, client_secret) {
                 (Some(client_id), Some(client_secret)) => {

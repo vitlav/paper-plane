@@ -1,7 +1,7 @@
 project(
   'paper-plane',
   'rust',
-  version: '0.1.0-beta.6',
+  version: '0.1.1',
   meson_version: '>= 0.59',
 )
 
@@ -11,13 +11,39 @@ gnome = import('gnome')
 base_id = 'app.drey.PaperPlane'
 
 # The minimums of the features of the Rust bindings in Cargo.toml (gtk4-rs
-# gnome_49, libadwaita-rs v1_8), checked by build-aux/check-packaging.py
-dependency('glib-2.0', version: '>= 2.86')
-dependency('gio-2.0', version: '>= 2.86')
+# gnome_48 + v4_20, libadwaita-rs v1_8), checked by
+# build-aux/check-packaging.py. They are the versions of ALT p11: the UI
+# needs libadwaita 1.8 (Adw.ShortcutsDialog), nothing needs GLib 2.86.
+dependency('glib-2.0', version: '>= 2.84')
+dependency('gio-2.0', version: '>= 2.84')
 dependency('gtk4', version: '>= 4.20')
 dependency('libadwaita-1', version: '>= 1.8')
 dependency('shumate-1.0', version: '>= 1')
-dependency('tdjson', version: '>= 1.8.65')
+# The player (gstreamer-rs, gst-plugin-gtk4 with its dmabuf, Wayland and
+# X11/EGL support built into the application)
+dependency('gstreamer-1.0', version: '>= 1.24')
+dependency('gstreamer-video-1.0', version: '>= 1.24')
+dependency('gstreamer-allocators-1.0', version: '>= 1.24')
+dependency('gstreamer-gl-1.0', version: '>= 1.18')
+dependency('egl')
+
+# The tdlib-rs build script locates a system-installed TDLib via pkg-config at
+# cargo build time. That is only needed for the "pkg-config" backend (the
+# default); with "download-tdlib" the prebuilt binary is fetched by cargo and
+# no system TDLib is required, so the dependency is not probed then.
+if get_option('tdlib-backend') == 'pkg-config'
+  dependency('tdjson', version: '>= 1.8.65')
+endif
+local_tdlib_path = get_option('local-tdlib-path')
+if get_option('tdlib-backend') == 'local-tdlib' and local_tdlib_path == ''
+  error('-Dtdlib-backend=local-tdlib needs -Dlocal-tdlib-path=PREFIX')
+endif
+
+# The renderer of animated stickers: the system libtlottie (the renderer of
+# Telegram Desktop), or tlottie built into the binary by cargo.
+if get_option('sticker-renderer') == 'system'
+  dependency('tlottie', version: '>= 1.0.6')
+endif
 
 glib_compile_resources = find_program('glib-compile-resources', required: true)
 glib_compile_schemas = find_program('glib-compile-schemas', required: true)
@@ -82,9 +108,14 @@ gnome.post_install(
 )
 
 # Checks of the packaging files (doap, Flatpak manifest, CI, dependency
-# minimums)
+# minimums). They check the repository, not the build, so they are not run
+# by default (a distribution tarball may lack .github, for instance):
+#   meson test --setup packaging --suite packaging
 test(
   'check-packaging',
   find_program('python3'),
   args: [meson.project_source_root() / 'build-aux' / 'check-packaging.py', meson.project_source_root()],
+  suite: 'packaging',
 )
+add_test_setup('default', exclude_suites: ['packaging'], is_default: true)
+add_test_setup('packaging')

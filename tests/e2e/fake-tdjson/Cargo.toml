@@ -14,7 +14,12 @@ crate-type = ["cdylib", "rlib"]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Only the types: "docs" generates them without linking the real TDLib.
-tdlib = { package = "tdlib-rs", path = "../../../tdlib-rs", default-features = false, features = ["docs"] }
+tdlib = { package = "tdlib-rs", path = "../../../crates/tdlib-rs", default-features = false, features = ["docs"] }
 
 # Not a member of the workspace of the app.
 [workspace]
+
+# The tdlib-rs of the app, see its Cargo.toml.
+[patch.crates-io]
+tdlib-rs-gen = { path = "../../../crates/tdlib-rs-gen" }
+tdlib-rs-parser = { path = "../../../crates/tdlib-rs-parser" }

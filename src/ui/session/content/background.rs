@@ -420,6 +420,8 @@ fn hard_coded_themes(dark: bool) -> tdlib::types::ThemeSettings {
             }),
             accent_color: 0,
             animate_outgoing_message_fill: false,
+            #[cfg(tdlib_1_8_69)]
+            has_outgoing_message_accent_color: false,
             outgoing_message_accent_color: 0,
             outgoing_message_fill: Some(Solid(BackgroundFillSolid { color: 0 })),
         }

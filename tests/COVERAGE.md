@@ -28,7 +28,7 @@ Test kinds:
 - `e2e:<name>`: an end-to-end test of `tests/e2e/run.py` (`ok   <name>`).
 - `fake:<name>`: a unit test of the fake TDLib (`tests/e2e/fake-tdjson`).
 - `pack:<check>`: a check of `build-aux/check-packaging.py` (the Meson test
-  `check-packaging`): the doap file, the Flatpak manifest, the CI image, the
+  `check-packaging`, not run by default: `meson test --setup packaging --suite packaging`): the doap file, the Flatpak manifest, the CI image, the
   dependency minimums, leftovers of removed code.
 - `removed:<pattern>`: not in the merged code any more (`git grep` finds nothing).
 
@@ -37,7 +37,7 @@ Test kinds:
 | `91b84d0e` | Replies chat (#467) | `gtk:chat names and senders in the Replies chat`, `unit:ui::components::avatar::tests::appearance_of_special_chats`, `gtk:message rows: live locations, albums, Replies avatars, Copy Text`, `unit:model::chat::tests::replies_chat_on_both_data_centers`, `gtk:mute bar of the Replies chat`, `gtk:sender labels in the Replies chat`, `gtk:bubble senders in the Replies chat` |
 | `afc9555f` `6c79d201` `9c1153d0` | Secret chat style (#625) | `gtk:secret chat style in the chat list`, `gtk:secret chat style in the chat history` |
 | `d61f344a` | doap syntax (#572) | `pack:doap is well formed` |
-| `d7cfd284` | Old GL renderer in the Flatpak (#631) | `pack:flatpak uses the old GL renderer` |
+| `d7cfd284` | Old GL renderer in the Flatpak (#631), not forced any more in next | `pack:flatpak lets GTK choose the renderer` |
 | `6f2be144` | Dependency updates (#644) | `pack:meson requires the library versions the Rust bindings use`, `meson:clippy` |
 | `1e1e3ad7` `eabdee5b` | tdlib-rs and TDLib 1.8.61 | `fake:tests::every_object_parses_as_tdlib_types`, `e2e:chat-list-open-and-send`, `e2e:replies-photos-and-files-are-sent` |
 | `aef472b4` | Flatpak builder image in CI | `pack:CI builds with the image of the Flatpak runtime` |
@@ -48,7 +48,7 @@ Test kinds:
 | `b6522213` | Autoplay videos setting (removed again in `eaa45b1e`) | `removed:should_autoplay_videos`, `pack:the removed autoplay setting left nothing behind` |
 | `78359245` | Message loading around the anchor | `unit:model::chat_history_model::tests::unread_chats_are_anchored_at_the_last_read_message`, `unit:model::chat_history_model::tests::new_messages_wait_while_not_at_the_newest`, `unit:model::chat_history_model::tests::new_messages_are_pushed_to_the_front`, `unit:model::chat_history_model::tests::loading_the_last_message_reaches_the_newest`, `unit:model::chat_history_model::tests::loads_fail_without_a_panic_once_the_chat_is_gone`, `e2e:chat-list-open-and-send`, `e2e:sending-reveals-the-message`, `e2e:media-replies-reactions-and-permissions`, `gtk:delayed view report after closing the chat`, `gtk:WebM stickers in the sticker widget`, `e2e:scrolling-loads-older-messages`, `e2e:jump-to-message-and-back-to-the-newest`, `e2e:scroll-down-jumps-to-the-first-unread`, `unit:model::chat::tests::the_message_cache_holds_messages_weakly`, `unit:model::chat::tests::messages_dropped_from_the_tdlib_cache_are_not_deleted`, `unit:model::chat::tests::requests_after_the_session_is_gone_fail` |
 | `eaa45b1e` | Media handling in chat (video rows, photo sizes, minithumbnails, albums) | `gtk:video messages`, `unit:utils::tests::photo_sizes_for_scale_factors`, `gtk:minithumbnail textures`, `unit:model::chat_history_model::tests::album_members_share_one_row`, `unit:ui::session::content::message_row::album_layout::tests::rows_fill_the_width_and_do_not_overlap`, `unit:model::media_album::tests::keeps_members_sorted_and_unique`, `gtk:message rows: live locations, albums, Replies avatars, Copy Text`, `gtk:chat list selection without chats`, `unit:ui::session::content::chat_history_row::tests::album_rows_view_all_members`, `gtk:animations play inline in their tile` |
-| `bf97c861` | Meson build fix (TDLib backend, history loading) | `pack:flatpak builds TDLib from source, found with pkg-config`, `unit:model::chat_history_model::tests::new_messages_wait_while_not_at_the_newest` |
+| `bf97c861` | Meson build fix (TDLib backend, history loading) | `pack:flatpak builds TDLib from source and links it`, `unit:model::chat_history_model::tests::new_messages_wait_while_not_at_the_newest` |
 | `16f612cb` | Media viewer | `gtk:media viewer: open an album, close`, `unit:ui::session::content::media_viewer::tests::newer_entries_include_album_members`, `unit:ui::session::content::media_viewer::tests::viewer_items_of_messages`, `gtk:media viewer: paging to older media and navigation` |
 | `3ddbaf12` | Playback manager | `gtk:playback manager` |
 | `c1eecd89` | Video playback in the media viewer | `gtk:media viewer: open an album, close`, `gtk:media viewer page: video graphics offload`, `gtk:playback manager`, `gtk:media viewer page: video playback` |

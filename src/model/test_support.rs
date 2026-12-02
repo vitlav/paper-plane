@@ -19,10 +19,39 @@ use crate::types::MessageId;
 /// TDLib, which never answers in tests). Without this, they would end up on
 /// the global default context, which the GTK test iterates from another
 /// thread.
+///
+/// The context is iterated before it is left, for a while if needed, until
+/// nothing is pending on it: the result of an asynchronous operation of GIO
+/// (a `GTask`) is a source on this context that holds a reference to the
+/// context, and the context, its sources and everything they hold (the
+/// futures that wait for TDLib) would never be freed.
 pub(crate) fn isolated<R>(f: impl FnOnce() -> R) -> R {
-    glib::MainContext::new()
-        .with_thread_default(f)
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let result = f();
+            for _ in 0..100 {
+                while context.iteration(false) {}
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                if !context.pending() {
+                    break;
+                }
+            }
+            result
+        })
         .expect("a new main context can be acquired")
+}
+
+/// Asserts that the widget or the object is freed with the given reference,
+/// once the pending sources of the thread-default main context ran: a
+/// reference cycle (a strong reference to itself in a closure or a signal
+/// handler of an object that outlives it) would keep it alive.
+pub(crate) fn assert_freed(object: impl IsA<glib::Object>, what: &str) {
+    let weak = object.downgrade();
+    drop(object);
+    let context = glib::MainContext::ref_thread_default();
+    while context.iteration(false) {}
+    assert!(weak.upgrade().is_none(), "{what} is not freed");
 }
 
 /// The id of the user of the test session.
@@ -360,6 +389,8 @@ fn add_chat_of_type(
         is_translatable: false,
         is_marked_as_unread: false,
         view_as_topics: false,
+        #[cfg(tdlib_1_8_69)]
+        has_welcome_messages: false,
         has_scheduled_messages: false,
         can_be_deleted_only_for_self: true,
         can_be_deleted_for_all_users: false,
@@ -389,6 +420,8 @@ fn add_chat_of_type(
         pending_join_requests: None,
         reply_markup_message_id: 0,
         draft_message: None,
+        #[cfg(tdlib_1_8_71)]
+        text_composition_parameters: None,
         client_data: String::new(),
     };
 
@@ -468,6 +501,8 @@ pub(crate) fn message(
     types::Message {
         id,
         sender_id: enums::MessageSender::User(types::MessageSenderUser { user_id: ME }),
+        #[cfg(tdlib_1_8_69)]
+        receiver_id: None,
         chat_id,
         sending_state: None,
         scheduling_state: None,
@@ -478,7 +513,10 @@ pub(crate) fn message(
         has_timestamped_media: false,
         is_channel_post: false,
         is_paid_star_suggested_post: false,
+        #[cfg(not(tdlib_1_8_69))]
         is_paid_ton_suggested_post: false,
+        #[cfg(tdlib_1_8_69)]
+        is_paid_gram_suggested_post: false,
         contains_unread_mention: false,
         contains_unread_poll_votes: false,
         date,
@@ -506,6 +544,8 @@ pub(crate) fn message(
         restriction_info: None,
         summary_language_code: String::new(),
         content,
+        #[cfg(tdlib_1_8_69)]
+        ephemeral_content: None,
         reply_markup: None,
     }
 }

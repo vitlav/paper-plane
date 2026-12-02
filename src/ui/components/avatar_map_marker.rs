@@ -48,7 +48,12 @@ mod imp {
 
         fn set_property(&self, _id: usize, value: &glib::Value, pspec: &glib::ParamSpec) {
             match pspec.name() {
-                "user" => self.obj().set_user(value.get().unwrap()),
+                // Unset for the marker of a chat.
+                "user" => {
+                    if let Some(user) = value.get::<Option<model::User>>().unwrap() {
+                        self.obj().set_user(user);
+                    }
+                }
                 _ => unimplemented!(),
             }
         }
@@ -101,12 +106,25 @@ impl From<&model::User> for AvatarMapMarker {
     }
 }
 
+impl From<&model::MessageSender> for AvatarMapMarker {
+    /// The marker of a live location: the avatar of its sender, which is a
+    /// chat for the posts of a channel and for anonymous administrators.
+    fn from(sender: &model::MessageSender) -> Self {
+        match sender {
+            model::MessageSender::User(user) => Self::from(user),
+            model::MessageSender::Chat(chat) => {
+                let marker: Self = glib::Object::new();
+                marker.imp().avatar.set_item(Some(chat.clone().upcast()));
+                marker
+            }
+        }
+    }
+}
+
 impl AvatarMapMarker {
+    /// The user of the marker, `None` for the marker of a chat.
     pub(crate) fn user(&self) -> Option<model::User> {
-        self.imp()
-            .avatar
-            .item()
-            .map(|item| item.downcast().unwrap())
+        self.imp().avatar.item().and_downcast()
     }
 
     pub(crate) fn set_user(&self, user: model::User) {

@@ -1,0 +1,53 @@
+# LeakSanitizer suppressions for the unit tests and the end-to-end tests of
+# Paper Plane (see "Static analysis and sanitizers" in tests/e2e/README.md).
+#
+# A pattern matches any frame of the stack of the leaked allocation, so each
+# one is limited to caches and one-time allocations of the libraries that are
+# freed only at exit (if ever), not to code of Paper Plane.
+
+# fontconfig, Pango and HarfBuzz keep the font sets, patterns, metrics and
+# shape plans that the text layout uses in process-wide caches.
+leak:libfontconfig.so
+leak:libpango-1.0.so
+leak:libpangoft2-1.0.so
+leak:libpangocairo-1.0.so
+leak:libharfbuzz.so
+
+# Type registration and class initialization of GObject (class structures,
+# interfaces, param specs) live as long as the process.
+leak:g_type_register_static
+leak:g_type_register_dynamic
+leak:g_type_class_ref
+leak:g_type_add_interface_static
+leak:g_param_spec_
+
+# gtk4-rs (0.10 to 0.11 and its main branch as of 2026-11) leaks a reference
+# of every closure of a template callback: GtkBuilder expects a floating
+# closure from the create_closure() of the builder scope and only adds a
+# reference of its own, but the closures of glib-rs are never floating. It
+# also leaks the array of the parameters of every ClosureExpression
+# (gtk_closure_expression_new() takes the expressions, not the array).
+leak:builder_rust_scope
+leak:closure_expression17ClosureExpression
+
+# The GTK check of the templates builds one half-made instance of every
+# template class and leaks it on purpose (src/ui/tests.rs).
+leak:templates_build_without_warnings
+
+# Process-wide state of GTK, GDK, GLib, GIO and D-Bus: the display and its
+# settings, the icon theme, the CSS provider, resources, the bus connection.
+leak:gtk_init
+leak:adw_init
+leak:gdk_display_open
+leak:gtk_settings_get_for_display
+leak:gtk_icon_theme_get_for_display
+leak:gtk_css_provider_load
+leak:g_resources_register
+leak:g_bus_get_sync
+leak:g_dbus_connection_
+leak:gst_init
+leak:gst_registry_
+
+# The unit tests create clients without TDLib clients behind them (client id 0
+# of model::test_support), whose requests stay queued inside libtdjson.
+leak:libtdjson.so

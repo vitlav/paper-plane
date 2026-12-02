@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 MANIFEST = ROOT / "build-aux/app.drey.PaperPlane.Devel.json"
+RELEASE_MANIFEST = ROOT / "build-aux/app.drey.PaperPlane.json"
 DOAP_NS = "{http://usefulinc.com/ns/doap#}"
 
 failures = []
@@ -69,10 +70,11 @@ def _():
         return data["sdk"]
 
 
-@check("flatpak uses the old GL renderer")
+@check("flatpak lets GTK choose the renderer")
 def _():
-    if "--env=GSK_RENDERER=gl" not in manifest().get("finish-args", []):
-        return "GSK_RENDERER=gl is not in finish-args"
+    forced = [arg for arg in manifest().get("finish-args", []) if arg.startswith("--env=GSK_RENDERER=")]
+    if forced:
+        return f"finish-args force {forced}"
 
 
 @check("flatpak uses the GTK of the runtime")
@@ -92,14 +94,42 @@ def _():
         return "build-aux/gtk-reversed-list.patch is still there"
 
 
-@check("flatpak builds TDLib from source, found with pkg-config")
+@check("flatpak builds TDLib from source and links it")
 def _():
     names = [m.get("name") for m in modules(manifest())]
     if "tdlib" not in names:
         return f"no tdlib module in {names}"
     app = manifest()["modules"][-1]
-    if any("tdlib-backend" in arg for arg in app.get("config-opts", [])):
-        return "the removed tdlib-backend option is still passed"
+    opts = app.get("config-opts", [])
+    if "-Dtdlib-backend=local-tdlib" not in opts or "-Dlocal-tdlib-path=/app" not in opts:
+        return "the app is not built with -Dtdlib-backend=local-tdlib -Dlocal-tdlib-path=/app"
+
+
+@check("flatpak builds tlottie into the app, no rlottie")
+def _():
+    names = [m.get("name") for m in modules(manifest())]
+    if "rlottie" in names:
+        return "the manifest still builds rlottie"
+    app = manifest()["modules"][-1]
+    if "-Dsticker-renderer=bundled" not in app.get("config-opts", []):
+        return "the app is not built with -Dsticker-renderer=bundled"
+
+
+@check("the release Flatpak is the Devel one with the default profile")
+def _():
+    devel = manifest()
+    release = json.loads(RELEASE_MANIFEST.read_text())
+    if release["id"] != "app.drey.PaperPlane":
+        return f"the release manifest builds {release['id']}"
+    if "-Dprofile=default" not in release["modules"][-1].get("config-opts", []):
+        return "the release manifest does not build with -Dprofile=default"
+    # Apart from the id, the profile and the backtraces, both are the same
+    devel["id"] = release["id"]
+    devel["finish-args"] = [arg for arg in devel["finish-args"] if arg != "--env=RUST_BACKTRACE=1"]
+    opts = devel["modules"][-1]["config-opts"]
+    devel["modules"][-1]["config-opts"] = ["-Dprofile=default" if o == "-Dprofile=development" else o for o in opts]
+    if devel != release:
+        return "build-aux/app.drey.PaperPlane.json differs from the Devel manifest"
 
 
 @check("CI builds with the image of the Flatpak runtime")
@@ -176,6 +206,21 @@ def _():
     ]
     if leftovers:
         return ", ".join(leftovers)
+
+
+@check("every file with translatable strings is in po/POTFILES.in")
+def _():
+    listed = set((ROOT / "po/POTFILES.in").read_text().split())
+    marks = re.compile(r'\bgettext!?\(|\bC_\(|\b_\("|translatable="yes"')
+    missing = [
+        str(path.relative_to(ROOT))
+        for path in sorted((ROOT / "src").rglob("*"))
+        if path.suffix in (".rs", ".blp", ".ui")
+        and str(path.relative_to(ROOT)) not in listed
+        and marks.search(path.read_text())
+    ]
+    if missing:
+        return ", ".join(missing)
 
 
 sys.exit(1 if failures else 0)

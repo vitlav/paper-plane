@@ -4,11 +4,26 @@
 //! - `pkg-config`
 //! - `download-tdlib`
 
+#[cfg(feature = "local-tdlib")]
+#[path = "local_tdlib.rs"]
+mod local_tdlib;
+
+#[cfg(all(
+    feature = "static",
+    any(feature = "download-tdlib", feature = "local-tdlib")
+))]
+#[path = "external_libs.rs"]
+mod external_libs;
+
 #[allow(dead_code)]
 #[cfg(not(any(feature = "docs", feature = "pkg-config")))]
-const TDLIB_VERSION: &str = "1.8.61";
+const TDLIB_VERSION: &str = "1.8.71";
+/// The default base URL of the releases with the prebuilt TDLib, overridden by the
+/// `TDLIB_RS_DOWNLOAD_URL` environment variable.
 #[cfg(feature = "download-tdlib")]
-const TDLIB_CARGO_PKG_VERSION: &str = "1.4.0";
+const DEFAULT_DOWNLOAD_URL: &str = "https://github.com/FedericoBruzzone/tdlib-rs/releases/download";
+#[cfg(feature = "download-tdlib")]
+const TDLIB_CARGO_PKG_VERSION: &str = "1.5.0";
 
 #[cfg(feature = "download-tdlib")]
 /// Copy all files from a directory to another.
@@ -48,7 +63,9 @@ fn copy_dir_all(
 ///
 /// If the OS or architecture is not supported, the function will panic.
 fn download_tdlib() {
-    let base_url = "https://github.com/FedericoBruzzone/tdlib-rs/releases/download";
+    let base_url =
+        std::env::var("TDLIB_RS_DOWNLOAD_URL").unwrap_or_else(|_| DEFAULT_DOWNLOAD_URL.to_string());
+    let base_url = base_url.trim_end_matches('/');
     let url = format!(
         "{}/v{}/tdlib-{}-{}-{}.zip",
         base_url,
@@ -59,8 +76,8 @@ fn download_tdlib() {
     );
 
     let out_dir = std::env::var("OUT_DIR").unwrap();
-    let tdlib_dir = format!("{}/tdlib", &out_dir);
-    let zip_path = format!("{}.zip", &tdlib_dir);
+    let tdlib_dir = format!("{}/tdlib", out_dir);
+    let zip_path = format!("{}.zip", tdlib_dir);
 
     // Download a prebuilt tdlib archive using a blocking HTTP client.
     let response = ureq::get(&url).call();
@@ -73,7 +90,7 @@ fn download_tdlib() {
                 "Your OS or architecture may be unsupported.",
                 "Please try using the `pkg-config` or `local-tdlib` features.",
                 err,
-                &url
+                url
             )
         }
     };
@@ -87,9 +104,10 @@ fn download_tdlib() {
 
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).unwrap();
-        let outpath = std::path::Path::new(&out_dir).join(file.name());
+        let name = file.name().unwrap().into_owned();
+        let outpath = std::path::Path::new(&out_dir).join(&name);
 
-        if (*file.name()).ends_with('/') {
+        if name.ends_with('/') {
             std::fs::create_dir_all(&outpath).unwrap();
         } else {
             if let Some(p) = outpath.parent()
@@ -131,7 +149,8 @@ fn download_tdlib() {
 /// If the tdlib library is not found at the specified path, the function will panic.
 ///
 /// The function will panic if the tdlib library is not found at the specified path.
-fn generic_build(lib_path: Option<String>) {
+#[allow(unused_variables)]
+fn generic_build(lib_path: Option<String>, lib_version: &str) {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     let correct_lib_path: String;
     match lib_path {
@@ -152,8 +171,8 @@ fn generic_build(lib_path: Option<String>) {
     #[cfg(not(feature = "static"))]
     let dynamic_lib_path = match target_os.as_str() {
         "android" => format!("{lib_dir}/libtdjson.so"),
-        "linux" => format!("{lib_dir}/libtdjson.so.{TDLIB_VERSION}"),
-        "macos" => format!("{lib_dir}/libtdjson.{TDLIB_VERSION}.dylib"),
+        "linux" => format!("{lib_dir}/libtdjson.so.{lib_version}"),
+        "macos" => format!("{lib_dir}/libtdjson.{lib_version}.dylib"),
         "windows" => format!(r"{lib_dir}\tdjson.lib"),
         _ => panic!("Unsupported target OS: {target_os}"),
     };
@@ -175,18 +194,7 @@ fn generic_build(lib_path: Option<String>) {
     ];
 
     #[cfg(feature = "static")]
-    let static_libs_external = if target_os == "windows" {
-        ["libssl", "libcrypto", "zlib"]
-    } else {
-        ["ssl", "crypto", "z"]
-    };
-
-    #[cfg(feature = "static")]
-    let all_static_libs: Vec<String> = static_libs
-        .iter()
-        .map(|name| name.to_string())
-        .chain(static_libs_external.iter().map(|name| name.to_string()))
-        .collect();
+    let all_static_libs: Vec<String> = static_libs.iter().map(|name| name.to_string()).collect();
 
     #[cfg(feature = "static")]
     let missing_static_libs: Vec<String> = all_static_libs
@@ -264,11 +272,14 @@ fn generic_build(lib_path: Option<String>) {
         println!("cargo:rustc-link-lib=static={link_name}");
     }
     #[cfg(feature = "static")]
+    external_libs::link(&target_os, &lib_dir);
+    #[cfg(feature = "static")]
     {
         // Link C++ standard library for static tdlib
         if target_os == "linux" || target_os == "macos" {
-            println!("cargo:rustc-link-lib=c++");
-            println!("cargo:rustc-link-lib=c++abi");
+            for name in external_libs::cxx_stdlib(&target_os, &lib_dir) {
+                println!("cargo:rustc-link-lib={name}");
+            }
         } else if target_os == "android" {
             println!("cargo:rustc-link-lib=static=c++_static");
         } else if target_os == "windows" {
@@ -276,6 +287,8 @@ fn generic_build(lib_path: Option<String>) {
             println!("cargo:rustc-link-lib=psapi");
             println!("cargo:rustc-link-lib=Normaliz");
             println!("cargo:rustc-link-lib=Crypt32");
+            // AcceptEx of td::ServerSocketFd
+            println!("cargo:rustc-link-lib=Mswsock");
         } else {
             panic!("Unsupported target OS: {target_os}");
         }
@@ -344,6 +357,8 @@ pub fn check_features() {
 pub fn set_rerun_if() {
     #[cfg(feature = "local-tdlib")]
     println!("cargo:rerun-if-env-changed=LOCAL_TDLIB_PATH");
+    #[cfg(feature = "download-tdlib")]
+    println!("cargo:rerun-if-env-changed=TDLIB_RS_DOWNLOAD_URL");
 
     println!("cargo:rerun-if-changed=build.rs");
 }
@@ -440,14 +455,14 @@ pub fn build_download_tdlib(dest_path: Option<String>) {
         download_tdlib();
         if let Some(dest_path) = &dest_path {
             let out_dir = std::env::var("OUT_DIR").unwrap();
-            let tdlib_dir = format!("{}/tdlib", &out_dir);
+            let tdlib_dir = format!("{}/tdlib", out_dir);
             copy_dir_all(
                 std::path::Path::new(&tdlib_dir),
                 std::path::Path::new(&dest_path),
             )
             .unwrap();
         }
-        generic_build(dest_path);
+        generic_build(dest_path, TDLIB_VERSION);
     }
 }
 #[cfg(any(feature = "local-tdlib", feature = "docs"))]
@@ -496,7 +511,9 @@ pub fn build_local_tdlib() {
     {
         // copy_local_tdlib();
         let path = std::env::var("LOCAL_TDLIB_PATH").unwrap();
-        generic_build(Some(path));
+        let info = local_tdlib::detect(std::path::Path::new(&path));
+        let version = info.version.as_deref().unwrap_or(TDLIB_VERSION);
+        generic_build(Some(path), version);
     }
 }
 

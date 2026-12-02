@@ -265,6 +265,8 @@ pub(crate) fn gtk_check() {
                 "a PaplSidebarChatList inside a GtkScrolledWindow in mod.ui"
             );
         }
+
+        assert_freed(list, "the chat list");
     });
 }
 

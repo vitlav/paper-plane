@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a new feature or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing
+      description: The problem you want to solve, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you suggest
+      description: How it could work in the interface; other Telegram clients or mockups help.
+  - type: textarea
+    id: tdlib
+    attributes:
+      label: TDLib and the libraries
+      description: If you know it, which TDLib API or which newer GTK or libadwaita widget it needs.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I can make a pull request for it

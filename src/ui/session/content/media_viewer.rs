@@ -445,7 +445,16 @@ mod imp {
                     }
                 ));
 
-                adw::TimedAnimation::new(&*obj, 0.0, 1.0, ANIMATION_DURATION, target)
+                // Not adw::TimedAnimation::new(): libadwaita annotates the
+                // returned reference as not transferred, so the binding takes
+                // another one and the animation is never freed.
+                adw::TimedAnimation::builder()
+                    .widget(&*obj)
+                    .value_from(0.0)
+                    .value_to(1.0)
+                    .duration(ANIMATION_DURATION)
+                    .target(&target)
+                    .build()
             })
         }
     }
@@ -1096,6 +1105,11 @@ pub(crate) fn gtk_check() {
         assert!(imp.closed.get());
         // Closing twice is harmless.
         viewer.close();
+
+        let animation = imp.fade_animation().clone();
+        drop(active);
+        assert_freed(viewer, "the media viewer");
+        assert_freed(animation, "the fade animation of the media viewer");
 
         drop(history);
     });

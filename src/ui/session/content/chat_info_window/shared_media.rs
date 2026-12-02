@@ -281,9 +281,13 @@ impl SharedMediaTile {
             #[weak(rename_to = obj)]
             self,
             async move {
-                let result = gio::spawn_blocking(move || utils::decode_image_from_path(&path))
-                    .await
-                    .unwrap();
+                // A panic of the decoder is an error of this tile only.
+                let Ok(result) =
+                    gio::spawn_blocking(move || utils::decode_image_from_path(&path)).await
+                else {
+                    log::warn!("Decoding a shared media thumbnail panicked");
+                    return;
+                };
 
                 match result {
                     Ok(texture) => obj

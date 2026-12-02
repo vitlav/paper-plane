@@ -74,6 +74,30 @@ impl Command {
     fn replaces_source(&self) -> bool {
         matches!(self, Self::Load { .. } | Self::Unload { .. })
     }
+
+    /// Whether this command still applies after a change of source: the
+    /// audio settings belong to the pipeline, not to the source, and a load
+    /// does not set them again.
+    fn outlives_source(&self) -> bool {
+        match self {
+            Self::Audio { .. } => true,
+            #[cfg(test)]
+            Self::Stall(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Drops the queued commands that a later change of source supersedes,
+/// keeping the ones that outlive it, in order.
+fn compact(queue: &mut Vec<Command>) {
+    if let Some(last) = queue.iter().rposition(Command::replaces_source) {
+        let mut index = 0;
+        queue.retain(|command| {
+            index += 1;
+            index > last || command.outlives_source()
+        });
+    }
 }
 
 /// A notification from the pipeline or the worker thread.
@@ -156,6 +180,18 @@ fn make_pipeline(video_sink: Option<&gst::Element>) -> Option<gst::Element> {
         pipeline.set_property("video-sink", video_sink);
     }
 
+    // The tests play to a fake audio device: a build container or a CI
+    // runner has none, and autoaudiosink then fails with "Resource not
+    // found". The sink keeps the clock, so the playback takes as long as with
+    // a real device.
+    #[cfg(test)]
+    if let Ok(sink) = gst::ElementFactory::make("fakesink")
+        .property("sync", true)
+        .build()
+    {
+        pipeline.set_property("audio-sink", &sink);
+    }
+
     Some(pipeline)
 }
 
@@ -168,6 +204,15 @@ fn run_worker(
 ) {
     let mut queue: Vec<Command> = Vec::new();
     let mut playing = false;
+    // `playbin3` of GStreamer before 1.28 starts a source that failed to
+    // start once more on the next start, whatever the URI is by then: that
+    // start fails with the old error, and only the one after it plays the new
+    // source.
+    let retries_failed_source = gst::version() < (1, 28, 0, 0)
+        && pipeline
+            .factory()
+            .is_some_and(|factory| factory.name() == "playbin3");
+    let mut start_failed = false;
 
     loop {
         // Wait for a command, reporting the position meanwhile.
@@ -198,20 +243,26 @@ fn run_worker(
         // Commands that piled up while the pipeline was busy are applied at
         // once, skipping those that a later change of source supersedes.
         queue.extend(commands.try_iter());
-        if let Some(last) = queue.iter().rposition(Command::replaces_source) {
-            queue.drain(..last);
-        }
+        compact(&mut queue);
 
         for command in std::mem::take(&mut queue) {
             match command {
                 Command::Load { generation, uri } => {
                     let _ = pipeline.set_state(gst::State::Null);
                     playing = false;
+                    if retries_failed_source && start_failed {
+                        // The start that retries the failed source, while
+                        // its messages still belong to the previous one.
+                        pipeline.set_property("uri", &uri);
+                        let _ = pipeline.set_state(gst::State::Paused);
+                        let _ = pipeline.set_state(gst::State::Null);
+                    }
                     // Nothing is streaming in the NULL state, so every
                     // message posted from now on belongs to the new source.
                     loaded.store(generation, Ordering::Release);
                     pipeline.set_property("uri", &uri);
-                    if pipeline.set_state(gst::State::Paused).is_err() {
+                    start_failed = pipeline.set_state(gst::State::Paused).is_err();
+                    if start_failed {
                         log::warn!("Failed to preroll {uri}");
                     }
                 }
@@ -676,6 +727,68 @@ pub(super) mod tests {
     use super::*;
     use crate::ui::session::playback_manager::tests::silent_wav;
 
+    fn load(generation: u64) -> Command {
+        Command::Load {
+            generation,
+            uri: format!("file:///{generation}"),
+        }
+    }
+
+    /// What is left of a queue after compacting it, as text.
+    fn compacted(mut queue: Vec<Command>) -> Vec<String> {
+        compact(&mut queue);
+        queue
+            .iter()
+            .map(|command| match command {
+                Command::Load { generation, .. } => format!("load {generation}"),
+                Command::Unload { generation } => format!("unload {generation}"),
+                Command::Play => "play".into(),
+                Command::Pause => "pause".into(),
+                Command::Seek(timestamp) => format!("seek {timestamp}"),
+                Command::Audio { muted, volume } => format!("audio {muted} {volume}"),
+                Command::QueryInfo { generation } => format!("info {generation}"),
+                Command::Stall(_) => "stall".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_source_keeps_the_audio_settings() {
+        // An animation in the chat history is loaded muted while the worker
+        // is busy: the mute must not be dropped with the superseded load.
+        assert_eq!(
+            compacted(vec![
+                load(1),
+                Command::Play,
+                Command::Audio {
+                    muted: true,
+                    volume: 0.0
+                },
+                load(2),
+                Command::Seek(5),
+                Command::Unload { generation: 3 },
+                Command::Audio {
+                    muted: false,
+                    volume: 0.5
+                },
+                load(4),
+                Command::Play,
+            ]),
+            ["audio true 0", "audio false 0.5", "load 4", "play"]
+        );
+        // Without a change of source nothing is dropped.
+        assert_eq!(
+            compacted(vec![Command::Play, Command::Seek(1), Command::Pause]),
+            ["play", "seek 1", "pause"]
+        );
+        // A stalled pipeline is not skipped either.
+        let (_release, stalled) = mpsc::channel();
+        assert_eq!(
+            compacted(vec![Command::Stall(stalled), load(1), load(2)]),
+            ["stall", "load 2"]
+        );
+    }
+
     /// Runs the main context until `condition` holds, for at most 10 s.
     fn iterate_until(condition: impl Fn() -> bool) -> bool {
         let context = glib::MainContext::default();
@@ -784,37 +897,25 @@ pub(super) mod tests {
         assert_eq!(stream.error(), None);
 
         // While the pipeline is stuck, nothing waits for it: the calls
-        // return right away and the main context keeps running. Once it
-        // recovers, only the last load is applied.
+        // return (if they waited, the test would hang, as the pipeline is
+        // only released below) and the main context keeps running. Once it
+        // recovers, only the last load is applied. Nothing here depends on
+        // how fast the machine is: the stall is never dropped from the queue.
         let (release, stalled) = mpsc::channel();
         assert!(stream.imp().send(Command::Stall(stalled)));
-        let started = Instant::now();
         stream.play();
         stream.pause();
         stream.unload();
         stream.load(wav.to_str().unwrap());
         stream.unload();
         stream.load(wav.to_str().unwrap());
-        assert!(
-            started.elapsed() < Duration::from_millis(100),
-            "the calls waited for the pipeline: {:?}",
-            started.elapsed()
-        );
-        let ticks = Rc::new(Cell::new(0));
-        let timer = glib::timeout_add_local(
-            Duration::from_millis(10),
-            glib::clone!(
-                #[strong]
-                ticks,
-                move || {
-                    ticks.set(ticks.get() + 1);
-                    glib::ControlFlow::Continue
-                }
-            ),
-        );
-        iterate_for(Duration::from_millis(300));
-        timer.remove();
-        assert!(ticks.get() >= 10, "the main context stalled");
+        let idled = Rc::new(Cell::new(false));
+        glib::idle_add_local_once(glib::clone!(
+            #[strong]
+            idled,
+            move || idled.set(true)
+        ));
+        assert!(iterate_until(|| idled.get()), "the main context stalled");
         assert!(!stream.is_prepared());
         drop(release);
         assert!(

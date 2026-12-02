@@ -1,22 +1,42 @@
 [package]
 name = "paper-plane"
-version = "0.1.0-beta.6"
+version = "0.1.1"
 authors = ["Marco Melorio <marco.melorio@protonmail.com>", "Marcus Behrendt <marcus.behrendt.86@gmail.com>"]
 edition = "2021"
+# gtk-rs 0.11 and gstreamer-rs 0.25 require Rust 1.92
+rust-version = "1.92"
 
 [package.metadata.system-deps]
 tdjson = "1.8.65"
 
+[features]
+# A plain `cargo build` makes a self-contained binary; Meson picks the
+# features with --no-default-features (see meson_options.txt).
+default = ["download-tdlib", "tlottie-bundled"]
+# Fetch a prebuilt TDLib binary at build time (requires network).
+download-tdlib = ["tdlib/download-tdlib"]
+# Locate TDLib through pkg-config (offline, requires a system-installed TDLib).
+pkg-config = ["tdlib/pkg-config"]
+# Link the TDLib installed into the prefix in LOCAL_TDLIB_PATH, for example
+# one built from source (offline).
+local-tdlib = ["tdlib/local-tdlib"]
+# Link TDLib statically (with local-tdlib: its static libraries).
+static-tdlib = ["tdlib/static"]
+# Render stickers with the system libtlottie (pkg-config tlottie).
+tlottie = ["rlt/backend-tlottie"]
+# Render stickers with tlottie built into the binary (from its git repository).
+tlottie-bundled = ["rlt/backend-tlottie-bundled"]
+
 [dependencies]
-adw = { version = "0.8", package = "libadwaita", features = ["v1_8"] }
+adw = { version = "0.9", package = "libadwaita", features = ["v1_8"] }
 anyhow = "1"
 async-channel = "2"
 ellipse = "0.2"
 futures = { version = "0.3", default-features = false }
-gettext-rs = { version = "=0.7.0", features = ["gettext-system"] }
-gst = { version = "0.24", package = "gstreamer" }
-gst-plugin-gtk4 = { version = "0.14", features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
-gtk = { version = "0.10", package = "gtk4", features = ["gnome_49", "blueprint"] }
+gettext-rs = { version = "0.8", features = ["gettext-system"] }
+gst = { version = "0.25", package = "gstreamer" }
+gst-plugin-gtk4 = { version = "0.15", features = ["gtk_v4_16", "dmabuf", "wayland", "x11egl"] }
+gtk = { version = "0.11", package = "gtk4", features = ["gnome_48", "v4_20", "blueprint"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 indexmap = "2"
 libc = "0.2"
@@ -24,25 +44,30 @@ libvpx-native-sys = "5"
 locale_config = "0.3"
 log = "0.4"
 matroska-demuxer = "0.8"
-pretty_env_logger = "0.5"
-qrcode-generator = { version = "5", default-features = false }
+pretty_env_logger = "0.6"
+qrcode-generator = { version = "6", default-features = false, features = ["qr"] }
 regex = "1"
-rlt = { package = "gtk-rlottie", path = "crates/gtk-rlottie" }
-shumate = { version = "0.7", package = "libshumate" }
-tdlib = { version = "1.4", package = "tdlib-rs", features = ["pkg-config"] }
-temp-dir = "0.1"
+rlt = { git = "https://github.com/vitlav/gtk-tlottie.git", tag = "v0.12.0", package = "gtk-tlottie", default-features = false }
+shumate = { version = "0.8", package = "libshumate" }
+tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
+temp-dir = "0.2"
 thiserror = "2"
 
 [build-dependencies]
-tdlib = { version = "1.4", package = "tdlib-rs", features = ["pkg-config"] }
+# Only the build module, which the build script calls: without the API and
+# without linking tdjson, so the build script runs without LD_LIBRARY_PATH.
+tdlib = { version = "1.5", package = "tdlib-rs", default-features = false, features = ["build-script"] }
 
 [workspace]
-members = ["crates/gtk-rlottie"]
 
 [profile.release]
 lto = true
 codegen-units = 1
 
-# tdlib-rs with TL schemas matching the system TDLib (see tdlib-rs/build.rs).
+# tdlib-rs 1.5.0 of the fork of Paper Plane (not on crates.io yet), as
+# packaged by `cargo package`: the API is generated from the TL schema of the
+# TDLib it is built against (see crates/tdlib-rs/build.rs).
 [patch.crates-io]
-tdlib-rs = { path = "tdlib-rs" }
+tdlib-rs = { path = "crates/tdlib-rs" }
+tdlib-rs-gen = { path = "crates/tdlib-rs-gen" }
+tdlib-rs-parser = { path = "crates/tdlib-rs-parser" }

@@ -262,7 +262,7 @@ impl Row {
         // The second press of a double click with a mouse must not undo the
         // first, but it is still claimed so that it does not reply to the
         // message. GTK counts quick taps as multi-presses wherever they land,
-        // and every tap is a toggle for the user (undoing a mis-tap), so a
+        // and every tap is a toggle for the user (undoing a wrong tap), so a
         // touch is always armed.
         imp.selection_armed
             .set(press_arms_toggle(is_touch, n_press));
@@ -962,6 +962,18 @@ fn rows_gtk_check() {
         let live = model::Message::new(&chat, message(ME, 1, DAY, 0, live_location(900)));
         let row = Row::new(live.upcast_ref());
         assert!(content(&row).is::<ui::MessageLocation>());
+
+        // A live location of a chat (a channel post, an anonymous
+        // administrator) shows the avatar of the chat instead of panicking.
+        let mut td_live = message(ME, 2, DAY, 0, live_location(900));
+        td_live.sender_id =
+            tdlib::enums::MessageSender::Chat(tdlib::types::MessageSenderChat { chat_id: ME });
+        let live = model::Message::new(&chat, td_live);
+        let row = Row::new(live.upcast_ref());
+        assert!(content(&row).is::<ui::MessageLocation>());
+        let marker = ui::AvatarMapMarker::from(&live.sender());
+        assert_eq!(marker.user(), None);
+        assert_freed(row, "a message row of a location");
 
         // Albums of two or more are shown as an album grid (eaa45b1e), and
         // the row follows when its representative changes.

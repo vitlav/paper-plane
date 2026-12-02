@@ -94,7 +94,9 @@ impl MessageForwardInfo {
         };
 
         let origin = match forward_info.origin {
-            User(data) => MessageForwardOrigin::User(session.user(data.sender_user_id)),
+            // A user may not be loaded yet either (getChatHistory), see
+            // ClientStateSession::user_or_fetch.
+            User(data) => MessageForwardOrigin::User(session.user_or_fetch(data.sender_user_id)),
             Chat(data) => match session.try_chat(data.sender_chat_id) {
                 Some(chat) => MessageForwardOrigin::Chat {
                     // author_signature: data.author_signature,
