@@ -1,5 +1,6 @@
 mod background;
 mod bot_keyboard;
+pub(crate) mod mini_app;
 mod chat_action_bar;
 mod chat_history;
 mod chat_history_row;
@@ -183,6 +184,7 @@ impl Content {
 pub(crate) fn gtk_checks() {
     message_row::gtk_checks();
     bot_keyboard::gtk_check();
+    mini_app::gtk_check();
     chat_info_window::gtk_check();
     media_viewer_page::gtk_check();
     media_viewer::gtk_check();

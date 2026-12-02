@@ -66,11 +66,68 @@ template $PaplChatActionBar  {
     };
   }
 
+  Revealer command_suggestions_revealer {
+    child: ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
+      max-content-height: 200;
+
+      child: ListBox command_suggestions_list {
+        styles ["navigation-sidebar"]
+
+        selection-mode: none;
+        activate-on-single-click: true;
+      };
+    };
+  }
+
   Stack action_bar_stack {
     StackPage {
         name: "entry";
         child: Box {
           styles ["toolbar"]
+
+          MenuButton bot_commands_button {
+            styles ["circular"]
+
+            valign: end;
+            visible: false;
+            tooltip-text: _("Bot Commands");
+
+            child: Label {
+              styles ["heading"]
+
+              label: "/";
+            };
+
+            popover: Popover {
+              child: ScrolledWindow {
+                hscrollbar-policy: never;
+                propagate-natural-height: true;
+                max-content-height: 360;
+                min-content-width: 280;
+
+                child: ListBox bot_commands_list {
+                  styles ["navigation-sidebar"]
+
+                  selection-mode: none;
+                  activate-on-single-click: true;
+                };
+              };
+            };
+          }
+
+          Button bot_menu_button {
+            styles ["suggested-action", "small-pill"]
+
+            valign: end;
+            visible: false;
+
+            child: Label bot_menu_label {
+              ellipsize: end;
+              max-width-chars: 12;
+            };
+          }
 
           Button select_file_button {
             styles ["circular"]

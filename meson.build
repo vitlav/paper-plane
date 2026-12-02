@@ -18,6 +18,7 @@ dependency('gtk4', version: '>= 4.20')
 dependency('libadwaita-1', version: '>= 1.8')
 dependency('shumate-1.0', version: '>= 1')
 dependency('tdjson', version: '>= 1.8.65')
+dependency('webkitgtk-6.0', version: '>= 2.44')
 
 glib_compile_resources = find_program('glib-compile-resources', required: true)
 glib_compile_schemas = find_program('glib-compile-schemas', required: true)

@@ -3,8 +3,9 @@
 //!
 //! Buttons that leave the application (links, logins on websites) ask the
 //! user first, as Telegram does: the text of a button doesn't show where it
-//! leads. Mini Apps and the buttons that share data of the user (phone
-//! number, location, chats) are not supported yet and say so.
+//! leads. Mini Apps open in a [`super::mini_app::MiniApp`]. The buttons that
+//! share data of the user (phone number, location, chats) are not supported
+//! yet and say so.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -302,9 +303,13 @@ impl InlineKeyboard {
                 self.clipboard().set_text(&data.text);
                 utils::show_toast(self, gettext("Copied to clipboard"));
             }
-            WebApp(_) => {
-                utils::show_toast(self, gettext("Mini Apps are not supported yet"));
-            }
+            WebApp(data) => match message.bot_user() {
+                Some(bot) => {
+                    let launch = super::mini_app::Launch::Chat(message.chat_());
+                    super::mini_app::open(self, &bot, &data.url, launch).await;
+                }
+                None => show_unsupported(self),
+            },
             CallbackWithPassword(_) | Buy => show_unsupported(self),
         }
     }

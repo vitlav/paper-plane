@@ -216,6 +216,16 @@ pub(crate) struct BoxedMessageReplyTo(pub(crate) MessageReplyTo);
 #[boxed_type(name = "BoxedReplyMarkup", nullable)]
 pub(crate) struct BoxedReplyMarkup(pub(crate) ReplyMarkup);
 
+/// The button of a bot next to the composer that opens its Mini App.
+#[derive(Clone, Debug, PartialEq, glib::Boxed)]
+#[boxed_type(name = "BoxedBotMenuButton", nullable)]
+pub(crate) struct BoxedBotMenuButton(pub(crate) tdlib::types::BotMenuButton);
+
+/// The commands of a bot, for the commands menu of the composer.
+#[derive(Clone, Debug, Default, PartialEq, glib::Boxed)]
+#[boxed_type(name = "BoxedBotCommands")]
+pub(crate) struct BoxedBotCommands(pub(crate) Vec<tdlib::types::BotCommand>);
+
 #[derive(Clone, Debug, Default, PartialEq, glib::Boxed)]
 #[boxed_type(name = "BoxedScopeNotificationSettings", nullable)]
 pub(crate) struct BoxedScopeNotificationSettings(pub(crate) ScopeNotificationSettings);
