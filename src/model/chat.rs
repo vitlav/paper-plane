@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use glib::subclass::Signal;
@@ -109,6 +110,9 @@ mod imp {
         /// This exists so that reply previews don't issue a TDLib request
         /// every time they are shown.
         pub(super) replied_messages: RefCell<HashMap<(ChatId, MessageId), Option<model::Message>>>,
+        /// The messages that the user is deleting. Their deletion is not
+        /// kept by the message archive: they are removed from it instead.
+        pub(super) own_deletions: RefCell<HashSet<MessageId>>,
         #[property(get, set, construct_only)]
         pub(super) session: glib::WeakRef<model::ClientStateSession>,
         #[property(get, set, construct_only)]
@@ -296,27 +300,22 @@ impl Chat {
                         messages.remove(id);
                     }
                 } else {
-                    let deleted_messages: Vec<model::Message> = data
-                        .message_ids
-                        .iter()
-                        .filter_map(|id| messages.remove(id).and_then(|m| m.upgrade()))
-                        .collect();
-
                     drop(messages);
-                    for message in deleted_messages {
-                        self.emit_by_name::<()>("deleted-message", &[&message]);
-                        if let Some(topics) = imp.forum_topics.get() {
-                            topics.handle_message(&message);
-                        }
-                    }
+                    self.handle_deleted_messages(data.message_ids, data.is_permanent);
                 }
             }
             MessageContent(ref data) => {
+                if let Some(archive) = self.archive() {
+                    archive.update_content(self.id(), data.message_id, data.new_content.clone());
+                }
                 if let Some(message) = self.message(data.message_id) {
                     message.handle_update(update);
                 }
             }
             MessageEdited(ref data) => {
+                if let Some(archive) = self.archive() {
+                    archive.set_edit_date(self.id(), data.message_id, data.edit_date);
+                }
                 if let Some(message) = self.message(data.message_id) {
                     message.handle_update(update);
                 }
@@ -571,12 +570,117 @@ impl Chat {
     }
 
     /// Deletes several messages with one TDLib request.
+    ///
+    /// Messages that are already deleted, and only kept by the message
+    /// archive, are removed from the archive instead.
     pub(crate) async fn delete_messages(
         &self,
         ids: Vec<i64>,
         revoke: bool,
     ) -> Result<(), tdlib::types::Error> {
-        tdlib::functions::delete_messages(self.id(), ids, revoke, self.client_id()?).await
+        let client_id = self.client_id()?;
+
+        let (archived, ids): (Vec<i64>, Vec<i64>) = ids
+            .into_iter()
+            .partition(|id| self.message(*id).is_some_and(|m| m.is_deleted()));
+        if !archived.is_empty() {
+            self.forget_deleted_messages(archived);
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+
+        self.imp().own_deletions.borrow_mut().extend(&ids);
+        let result = tdlib::functions::delete_messages(self.id(), ids.clone(), revoke, client_id).await;
+        if result.is_err() {
+            let mut own_deletions = self.imp().own_deletions.borrow_mut();
+            for id in &ids {
+                own_deletions.remove(id);
+            }
+        }
+        result
+    }
+
+    /// The message archive of the session, if it is enabled and this chat
+    /// may be archived (secret chats are not).
+    fn archive(&self) -> Option<model::MessageArchive> {
+        if matches!(self.chat_type(), ChatType::Secret(_)) {
+            return None;
+        }
+        let archive = self.session()?.message_archive();
+        archive.is_enabled().then_some(archive)
+    }
+
+    /// Handles the deletion of messages by TDLib. Deleted messages that the
+    /// message archive keeps stay in the history, marked as deleted; the
+    /// others, and the ones that the user deleted, are removed.
+    fn handle_deleted_messages(&self, ids: Vec<MessageId>, is_permanent: bool) {
+        let (own, others): (Vec<MessageId>, Vec<MessageId>) = {
+            let mut own_deletions = self.imp().own_deletions.borrow_mut();
+            ids.into_iter().partition(|id| own_deletions.remove(id))
+        };
+
+        let archive = self.archive().filter(|_| is_permanent);
+        if let Some(archive) = &archive {
+            archive.mark_deleted(self.id(), others.clone());
+        }
+        if let Some(session) = self.session() {
+            if !own.is_empty() {
+                session.message_archive().forget(self.id(), own.clone());
+            }
+        }
+
+        let now = glib::DateTime::now_utc()
+            .map(|now| now.to_unix())
+            .unwrap_or_default();
+        let mut removed = Vec::new();
+        let mut kept = Vec::new();
+        {
+            let mut messages = self.imp().messages.borrow_mut();
+            for id in own {
+                removed.extend(messages.remove(&id).and_then(|m| m.upgrade()));
+            }
+            for id in others {
+                let Some(message) = messages.get(&id).and_then(|m| m.upgrade()) else {
+                    messages.remove(&id);
+                    continue;
+                };
+                if archive.is_some() && message.is_archived() {
+                    message.set_deleted_at(now);
+                    kept.push(message);
+                } else {
+                    messages.remove(&id);
+                    removed.push(message);
+                }
+            }
+        }
+
+        for message in &removed {
+            self.emit_by_name::<()>("deleted-message", &[message]);
+        }
+        // The topics of a forum show their last message, which may be gone.
+        if let Some(topics) = self.imp().forum_topics.get() {
+            for message in removed.iter().chain(&kept) {
+                topics.handle_message(message);
+            }
+        }
+    }
+
+    /// Removes messages that are already deleted from the message archive
+    /// and from the history.
+    pub(crate) fn forget_deleted_messages(&self, ids: Vec<MessageId>) {
+        if let Some(session) = self.session() {
+            session.message_archive().forget(self.id(), ids.clone());
+        }
+        let removed: Vec<model::Message> = {
+            let mut messages = self.imp().messages.borrow_mut();
+            ids.iter()
+                .filter_map(|id| messages.remove(id).and_then(|m| m.upgrade()))
+                .collect()
+        };
+        for message in removed {
+            self.emit_by_name::<()>("deleted-message", &[&message]);
+        }
     }
 
     /// Forwards the messages of the chat `from` to this chat, keeping the
@@ -629,11 +733,22 @@ impl Chat {
         // the cache doesn't grow unboundedly.
         messages.retain(|_, message| message.upgrade().is_some());
 
+        let archive = self.archive().filter(|_| {
+            model::message_archive_is_archivable(&td_message, false)
+        });
+        if let Some(archive) = &archive {
+            archive.save_message(td_message.clone());
+        }
+
         if let Some(message) = messages.get(&message_id).and_then(|m| m.upgrade()) {
+            if archive.is_some() {
+                message.set_archived(true);
+            }
             return message;
         }
 
         let message = model::Message::new(self, td_message);
+        message.set_archived(archive.is_some());
 
         let weak_message = glib::WeakRef::new();
         weak_message.set(Some(&message));
@@ -752,12 +867,88 @@ impl Chat {
 
         let tdlib::enums::Messages::Messages(data) = result?;
 
-        Ok(data
+        let messages: Vec<model::Message> = data
             .messages
             .into_iter()
             .flatten()
             .map(|m| self.insert_message(m))
-            .collect())
+            .collect();
+
+        Ok(self.with_deleted_messages(messages, from_id, offset).await)
+    }
+
+    /// Adds the deleted messages kept by the message archive to a page of the
+    /// history returned by TDLib, which has none of them.
+    ///
+    /// The page covers the ids from its oldest message to `from_id` (older
+    /// messages) or to its newest message (newer messages), so that the
+    /// pages of a history cover every id between them. A page reaching the
+    /// newest or the oldest end of the history covers everything beyond too.
+    async fn with_deleted_messages(
+        &self,
+        mut messages: Vec<model::Message>,
+        from_id: MessageId,
+        offset: i32,
+    ) -> Vec<model::Message> {
+        let Some(archive) = self.archive() else {
+            return messages;
+        };
+
+        let oldest = messages.iter().map(|m| m.id()).min();
+        let newest = messages.iter().map(|m| m.id()).max();
+        let reaches_newest = newest.is_some()
+            && newest == self.last_message().map(|m| m.id());
+
+        let upper = if reaches_newest || (offset >= 0 && from_id == 0) {
+            MessageId::MAX
+        } else if offset >= 0 {
+            from_id - 1
+        } else {
+            match newest {
+                Some(newest) => newest,
+                // Nothing newer than `from_id`.
+                None => return messages,
+            }
+        };
+        // Without messages older than `from_id`, this is the oldest end of
+        // the history.
+        let lower = oldest.unwrap_or(MessageId::MIN);
+
+        let deleted = archive.deleted_messages(self.id(), lower, upper).await;
+        if deleted.is_empty() || self.session().is_none() {
+            return messages;
+        }
+
+        let known: HashSet<MessageId> = messages.iter().map(|m| m.id()).collect();
+        for deleted in deleted {
+            if known.contains(&deleted.message.id) {
+                continue;
+            }
+            messages.push(self.insert_deleted_message(deleted));
+        }
+        // Newest first, like the pages of TDLib.
+        messages.sort_by_key(|m| std::cmp::Reverse(m.id()));
+        messages
+    }
+
+    /// Inserts a deleted message of the message archive into the cache.
+    fn insert_deleted_message(&self, deleted: model::DeletedMessage) -> model::Message {
+        let message_id = deleted.message.id;
+        if let Some(message) = self.message(message_id) {
+            message.set_archived(true);
+            message.set_deleted_at(deleted.deleted_at);
+            return message;
+        }
+
+        let message = model::Message::new(self, deleted.message);
+        message.set_archived(true);
+        message.set_deleted_at(deleted.deleted_at);
+
+        let weak_message = glib::WeakRef::new();
+        weak_message.set(Some(&message));
+        self.imp().messages.borrow_mut().insert(message_id, weak_message);
+
+        message
     }
 
     /// Searches for the messages of this chat matching the `filter`, e.g. the
@@ -952,6 +1143,162 @@ mod tests {
 
             delete(2, false);
             assert_eq!(*deleted.borrow(), [2]);
+        });
+    }
+
+    fn deleted_signals(chat: &model::Chat) -> std::rc::Rc<std::cell::RefCell<Vec<MessageId>>> {
+        let deleted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        chat.connect_deleted_message(glib::clone!(
+            #[strong]
+            deleted,
+            move |_, message| deleted.borrow_mut().push(message.id())
+        ));
+        deleted
+    }
+
+    fn content_text(content: &tdlib::enums::MessageContent) -> String {
+        match content {
+            tdlib::enums::MessageContent::MessageText(data) => data.text.text.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// With the message archive enabled, deleted messages stay in the chat,
+    /// marked as deleted; the ones the user deleted are removed.
+    #[test]
+    fn archived_messages_stay_marked_as_deleted() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+            session.message_archive().set_enabled(true);
+            let _history = model::ChatHistoryModel::new(&chat);
+            let deleted = deleted_signals(&chat);
+            for id in 1..=3 {
+                new_message(&session, message(ME, id, DAY, 0, text("137")));
+            }
+
+            delete_messages(&session, ME, &[1]);
+            assert!(deleted.borrow().is_empty(), "an archived message was removed");
+            let first = chat.message(1).expect("the deleted message stays");
+            assert!(first.is_deleted());
+
+            // Deleted by the user: removed, and gone from the archive.
+            chat.imp().own_deletions.borrow_mut().insert(2);
+            delete_messages(&session, ME, &[2]);
+            assert_eq!(*deleted.borrow(), [2]);
+            assert!(chat.imp().own_deletions.borrow().is_empty());
+
+            // Removing an already deleted message only touches the archive.
+            let context = glib::MainContext::ref_thread_default();
+            context.block_on(chat.delete_messages(vec![1], true)).unwrap();
+            assert_eq!(*deleted.borrow(), [2, 1]);
+            assert!(context.block_on(first.versions()).is_empty());
+        });
+    }
+
+    /// Without the archive, or in secret chats, deleted messages are removed.
+    #[test]
+    fn deleted_messages_are_removed_without_the_archive() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+            let _history = model::ChatHistoryModel::new(&chat);
+            let deleted = deleted_signals(&chat);
+            new_message(&session, message(ME, 1, DAY, 0, text("one")));
+            delete_messages(&session, ME, &[1]);
+            assert_eq!(*deleted.borrow(), [1]);
+
+            add_user(&session, 42);
+            let secret = add_secret_chat(&session, 1042, 7, 42);
+            session.message_archive().set_enabled(true);
+            let _secret_history = model::ChatHistoryModel::new(&secret);
+            let secret_deleted = deleted_signals(&secret);
+            new_message(&session, message(1042, 1, DAY, 0, text("secret")));
+            delete_messages(&session, 1042, &[1]);
+            assert_eq!(*secret_deleted.borrow(), [1]);
+        });
+    }
+
+    /// Edits keep the previous contents of a message.
+    #[test]
+    fn edits_are_kept_as_versions() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+            session.message_archive().set_enabled(true);
+            let _history = model::ChatHistoryModel::new(&chat);
+            new_message(&session, message(ME, 1, DAY, 0, text("first")));
+            session.handle_update(tdlib::enums::Update::MessageContent(
+                tdlib::types::UpdateMessageContent {
+                    chat_id: ME,
+                    message_id: 1,
+                    new_content: text("second"),
+                },
+            ));
+            session.handle_update(tdlib::enums::Update::MessageEdited(
+                tdlib::types::UpdateMessageEdited {
+                    chat_id: ME,
+                    message_id: 1,
+                    edit_date: DAY + 60,
+                    reply_markup: None,
+                },
+            ));
+
+            let message = chat.message(1).unwrap();
+            assert!(message.is_edited());
+            let versions =
+                glib::MainContext::ref_thread_default().block_on(message.versions());
+            assert_eq!(
+                versions.iter().map(|v| content_text(&v.content)).collect::<Vec<_>>(),
+                ["first", "second"]
+            );
+            assert_eq!(versions[1].since, i64::from(DAY + 60));
+        });
+    }
+
+    /// The deleted messages of the archive are added to the pages of the
+    /// history, so that consecutive pages cover every id between them.
+    #[test]
+    fn deleted_messages_are_added_to_history_pages() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+            session.message_archive().set_enabled(true);
+            let history = model::ChatHistoryModel::new(&chat);
+            for id in 1..=8 {
+                new_message(&session, message(ME, id, DAY, 0, text(&id.to_string())));
+            }
+            delete_messages(&session, ME, &[1, 3, 5, 8]);
+            // Messages that are not shown any more are only in the archive.
+            drop(history);
+
+            let context = glib::MainContext::ref_thread_default();
+            let page = |ids: &[MessageId], from_id, offset| -> Vec<(MessageId, bool)> {
+                let messages = ids.iter().map(|id| chat.message(*id).unwrap_or_else(|| {
+                    model::Message::new(&chat, message(ME, *id, DAY, 0, text("tdlib")))
+                }));
+                context
+                    .block_on(chat.with_deleted_messages(messages.collect(), from_id, offset))
+                    .iter()
+                    .map(|m| (m.id(), m.is_deleted()))
+                    .collect()
+            };
+
+            // The newest page reaches the newest end: 8 is newer than all.
+            assert_eq!(
+                page(&[7, 6, 4], 0, 0),
+                [(8, true), (7, false), (6, false), (5, true), (4, false)]
+            );
+            // An older page covers up to the message it starts from.
+            assert_eq!(page(&[2], 4, 0), [(3, true), (2, false)]);
+            // An empty older page is the oldest end of the history.
+            assert_eq!(page(&[], 2, 0), [(1, true)]);
+            // A page of newer messages covers up to its newest message.
+            assert_eq!(page(&[2, 4], 2, -2), [(4, false), (3, true), (2, false)]);
+            assert!(page(&[], 7, -2).is_empty());
+
+            session.message_archive().set_enabled(false);
+            assert_eq!(page(&[7, 6, 4], 0, 0), [(7, false), (6, false), (4, false)]);
         });
     }
 

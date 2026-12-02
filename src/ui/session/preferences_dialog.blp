@@ -103,6 +103,49 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
     }
 
     Adw.PreferencesGroup {
+      title: _("Deleted Messages and Edits");
+      description: _("Keep a copy of received messages on this computer, so that deleted messages and earlier versions of edited ones can be shown. Only messages seen by Paper Plane can be kept. Secret chats and disappearing messages are never kept.");
+
+      Adw.ActionRow {
+        title: _("Keep Deleted Messages and Edits");
+        activatable-widget: keep_deleted_messages_switch;
+
+        Switch keep_deleted_messages_switch {
+          valign: center;
+        }
+      }
+
+      Adw.SpinRow archive_retention_spin {
+        title: _("Keep For");
+        subtitle: _("0 keeps the copies forever. Older copies are removed when Paper Plane starts.");
+
+        [suffix]
+        Label {
+          label: _("days");
+
+          styles ["dim-label"]
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Kept Messages");
+
+        Label archive_size_label {
+          styles ["dim-label"]
+        }
+      }
+
+      Button {
+        styles ["pill"]
+
+        label: _("Remove Kept Messages");
+        action-name: "preferences.clear-archive";
+        halign: center;
+        margin-top: 24;
+      }
+    }
+
+    Adw.PreferencesGroup {
       title: _("Storage");
 
       Adw.ActionRow {

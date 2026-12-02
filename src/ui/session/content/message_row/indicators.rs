@@ -25,6 +25,8 @@ mod imp {
         #[template_child]
         pub(super) reply_count_label: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) deleted_icon: TemplateChild<gtk::Image>,
+        #[template_child]
         pub(super) message_info_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) sending_state_icon: TemplateChild<gtk::Image>,
@@ -38,6 +40,7 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             klass.bind_template();
+            klass.bind_template_instance_callbacks();
             klass.set_css_name("messageindicators");
         }
 
@@ -98,6 +101,22 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+#[gtk::template_callbacks]
+impl MessageIndicators {
+    /// A click on "edited" shows the edit history, when the archive keeps it.
+    #[template_callback]
+    fn on_info_released(&self, _n_press: i32, _x: f64, _y: f64) {
+        let is_edited = self
+            .message()
+            .and_downcast::<model::Message>()
+            .is_some_and(|message| message.is_edited());
+        if is_edited {
+            // The action is disabled while the archive is.
+            let _ = self.activate_action("message-row.show-edit-history", None);
+        }
+    }
+}
+
 impl MessageIndicators {
     fn create_signal_groups(&self) {
         let imp = self.imp();
@@ -110,6 +129,16 @@ impl MessageIndicators {
                 self,
                 move |_, _| {
                     obj.update_message_info();
+                }
+            ),
+        );
+        message_signal_group.connect_notify_local(
+            Some("deleted-at"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| {
+                    obj.update_deleted();
                 }
             ),
         );
@@ -173,6 +202,7 @@ impl MessageIndicators {
         self.update_reply_count();
         self.update_sending_state();
         self.update_message_info();
+        self.update_deleted();
 
         self.notify("message");
     }
@@ -238,6 +268,31 @@ impl MessageIndicators {
             imp.sending_state_icon.set_icon_name(None);
             imp.sending_state_icon.set_visible(false);
         }
+    }
+
+    /// Shows that the message was deleted, and when in the tooltip.
+    fn update_deleted(&self) {
+        let deleted_at = self
+            .message()
+            .and_downcast::<model::Message>()
+            .map(|message| message.deleted_at())
+            .unwrap_or_default();
+
+        let icon = &self.imp().deleted_icon;
+        icon.set_visible(deleted_at != 0);
+        icon.set_tooltip_text(
+            glib::DateTime::from_unix_utc(deleted_at)
+                .ok()
+                .filter(|_| deleted_at != 0)
+                .and_then(|t| t.to_local().ok())
+                // Translators: This is a date and time representation, without
+                // seconds. You can use this site to learn more: https://www.strfti.me/
+                .and_then(|t| t.format(&gettext("%x %l:%M %p")).ok())
+                .map(|time| {
+                    crate::utils::freplace(gettext("Deleted on {time}"), &[("time", &time)])
+                })
+                .as_deref(),
+        );
     }
 
     fn update_message_info(&self) {

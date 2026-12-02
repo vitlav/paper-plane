@@ -2,6 +2,7 @@ mod album_layout;
 mod base;
 mod bubble;
 mod document;
+mod edit_history;
 mod file_status;
 mod indicators;
 mod label;
@@ -139,6 +140,12 @@ mod imp {
             klass.install_action("message-row.select", None, move |widget, _, _| {
                 widget.select()
             });
+            klass.install_action("message-row.show-edit-history", None, move |widget, _, _| {
+                widget.show_edit_history()
+            });
+            klass.install_action("message-row.forget-deleted", None, move |widget, _, _| {
+                widget.forget_deleted()
+            });
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -223,8 +230,10 @@ impl Row {
     /// Whether a click selects the message instead of using what is below it:
     /// always in the selection mode, with Ctrl otherwise.
     fn selection_click_wanted_now(&self, ctrl: bool) -> bool {
-        // Sponsored messages can't be selected.
-        self.message().is::<model::Message>()
+        // Sponsored and deleted messages can't be selected.
+        self.message()
+            .downcast_ref::<model::Message>()
+            .is_some_and(|message| !message.is_deleted())
             && selection_click_wanted(self.imp().selection_active.get(), ctrl)
     }
 
@@ -445,6 +454,32 @@ impl Row {
         ));
     }
 
+    /// Shows the versions of the edited message kept by the message archive.
+    fn show_edit_history(&self) {
+        let Ok(message) = self.message().downcast::<model::Message>() else {
+            return;
+        };
+
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let versions = message.versions().await;
+                edit_history::dialog(&versions).present(Some(&obj));
+            }
+        ));
+    }
+
+    /// Removes the deleted message from the message archive, and so from the
+    /// chat history.
+    fn forget_deleted(&self) {
+        if let Ok(message) = self.message().downcast::<model::Message>() {
+            if message.is_deleted() {
+                message.chat_().forget_deleted_messages(vec![message.id()]);
+            }
+        }
+    }
+
     fn show_delete_dialog(&self, revoke: bool) {
         let window: gtk::Window = self.root().and_then(|root| root.downcast().ok()).unwrap();
 
@@ -594,6 +629,8 @@ impl Row {
                 "can-be-edited",
                 "can-be-deleted-only-for-self",
                 "can-be-deleted-for-all-users",
+                "deleted-at",
+                "is-edited",
             ] {
                 let obj_weak = obj_weak.clone();
 
@@ -625,7 +662,7 @@ impl Row {
 
     fn can_reply_to_message(&self) -> bool {
         if let Some(message) = self.message().downcast_ref::<model::Message>() {
-            can_send_messages_in_chat(&message.chat_())
+            !message.is_deleted() && can_send_messages_in_chat(&message.chat_())
         } else {
             false
         }
@@ -640,6 +677,7 @@ impl Row {
 
             // TODO: Support more message types in the future
             is_text_message
+                && !message.is_deleted()
                 && message.can_be_edited()
                 && can_send_messages_in_chat(&message.chat_())
         } else {
@@ -680,29 +718,52 @@ impl Row {
     }
 
     fn update_actions(&self) {
+        let message = self.message().downcast::<model::Message>().ok();
+        let is_deleted = message.as_ref().is_some_and(model::Message::is_deleted);
+
         self.action_set_enabled("message-row.reply", self.can_reply_to_message());
         self.action_set_enabled("message-row.edit", self.can_edit_message());
+        // Deleted messages can neither be forwarded nor deleted again with
+        // the others, so they are not selected.
         self.action_set_enabled(
             "message-row.select",
-            self.message().is::<model::Message>()
-                && !(self.selection_active() && self.is_selected()),
+            message.is_some() && !is_deleted && !(self.selection_active() && self.is_selected()),
         );
 
-        if let Some(message) = self.message().downcast_ref::<model::Message>() {
-            self.action_set_enabled("message-row.delete", message.can_be_deleted_only_for_self());
+        if let Some(message) = &message {
+            self.action_set_enabled(
+                "message-row.delete",
+                !is_deleted && message.can_be_deleted_only_for_self(),
+            );
             self.action_set_enabled(
                 "message-row.revoke-delete",
-                message.can_be_deleted_for_all_users(),
+                !is_deleted && message.can_be_deleted_for_all_users(),
             );
         } else {
             self.action_set_enabled("message-row.delete", false);
             self.action_set_enabled("message-row.revoke-delete", false);
         }
 
-        if let Some(message) = self.message().downcast_ref::<model::Message>() {
-            self.action_set_enabled("message-row.react-menu", message.chat_().can_react());
+        self.action_set_enabled(
+            "message-row.react-menu",
+            !is_deleted && message.as_ref().is_some_and(|m| m.chat_().can_react()),
+        );
+        self.action_set_enabled("message-row.forget-deleted", is_deleted);
+        self.action_set_enabled(
+            "message-row.show-edit-history",
+            message.as_ref().is_some_and(|message| {
+                message.is_edited()
+                    && message
+                        .chat_()
+                        .session()
+                        .is_some_and(|session| session.message_archive().is_enabled())
+            }),
+        );
+
+        if is_deleted {
+            self.add_css_class("deleted-message");
         } else {
-            self.action_set_enabled("message-row.react-menu", false);
+            self.remove_css_class("deleted-message");
         }
     }
 
@@ -910,6 +971,7 @@ mod tests {
 #[cfg(test)]
 pub(crate) fn gtk_checks() {
     rows_gtk_check();
+    deleted_rows_gtk_check();
     selection_row_gtk_check();
     bubble::gtk_check();
     voice::gtk_check();
@@ -942,6 +1004,43 @@ pub(crate) fn gtk_checks() {
 }
 
 /// Which widget a message row shows, the Replies chat avatars and Copy Text.
+#[cfg(test)]
+fn deleted_rows_gtk_check() {
+    use crate::model::test_support::*;
+
+    eprintln!("message rows: deleted messages of the archive");
+
+    isolated(|| {
+        let session = session();
+        let chat = add_chat(&session, ME);
+        session.message_archive().set_enabled(true);
+        let _history = model::ChatHistoryModel::new(&chat);
+        new_message(&session, message(ME, 1, DAY, 0, text("137")));
+        let message = chat.message(1).unwrap();
+        let row = Row::new(message.upcast_ref());
+        assert!(!row.has_css_class("deleted-message"));
+
+        // The shown row follows the deletion, and the deleted message can
+        // only be removed from the archive.
+        delete_messages(&session, ME, &[1]);
+        assert!(message.is_deleted());
+        assert!(row.has_css_class("deleted-message"));
+        assert!(!row.can_reply_to_message());
+        assert!(!row.selection_click_wanted_now(true));
+
+        let removed = std::rc::Rc::new(std::cell::Cell::new(false));
+        chat.connect_deleted_message(glib::clone!(
+            #[strong]
+            removed,
+            move |_, _| removed.set(true)
+        ));
+        row.activate_action("message-row.forget-deleted", None).unwrap();
+        assert!(removed.get(), "the deleted message was not removed");
+        let context = glib::MainContext::ref_thread_default();
+        assert!(context.block_on(message.versions()).is_empty());
+    });
+}
+
 #[cfg(test)]
 fn rows_gtk_check() {
     use adw::prelude::*;

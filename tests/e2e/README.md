@@ -46,6 +46,14 @@ GDK_BACKEND=x11 GSK_RENDERER=cairo dbus-run-session -- \
   which the app does not implement (it aborted before vitlav's fix 74f246d0).
 - **survives-failing-view-messages**: TDLib rejects `viewMessages`. This test
   found a crash (the result was unwrapped), fixed in consolidated@a8e73279.
+- **deleted-and-edited-messages-are-kept**: with `keep-deleted-messages` on,
+  Alice edits and deletes her messages (the `remote` events of the scenario,
+  played after the user sends a given text). The deleted message stays,
+  marked as deleted, the edit history lists both versions, a message the
+  user deletes is removed, and after a restart with the same profile (and
+  the server state of `archive-after-restart.json`) the archive still shows
+  both. The fake keeps a `td.binlog` in the database directory, as TDLib
+  does, so the restarted application finds the session again.
 
 ## Why a fake libtdjson (investigation, 2026-11)
 

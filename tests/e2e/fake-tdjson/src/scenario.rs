@@ -37,6 +37,30 @@ pub struct Scenario {
     /// The date of the newest message; the others are older.
     #[serde(default = "default_now")]
     pub now: i32,
+    /// What the other participants do once the user sent a text, e.g. edit
+    /// or delete their messages.
+    #[serde(default)]
+    pub remote: Vec<RemoteEvent>,
+}
+
+/// Edits and deletions by somebody else, played once the user sent the
+/// text `after_sent`, after the sent message.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RemoteEvent {
+    pub after_sent: String,
+    pub chat: i64,
+    /// A message that gets a new text.
+    #[serde(default)]
+    pub edit: Option<RemoteEdit>,
+    /// Messages that are deleted for everyone.
+    #[serde(default)]
+    pub delete: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RemoteEdit {
+    pub message: i64,
+    pub text: String,
 }
 
 fn default_auth() -> String {
@@ -125,6 +149,9 @@ pub struct MessageSpec {
     pub reply_to: Option<i64>,
     #[serde(default)]
     pub reactions: Vec<ReactionSpec>,
+    /// Whether the message was edited (a minute after it was sent).
+    #[serde(default)]
+    pub edited: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
