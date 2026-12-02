@@ -94,10 +94,20 @@ mod imp {
         pub(super) content: RefCell<model::BoxedMessageContent>,
         #[property(get)]
         pub(super) is_edited: Cell<bool>,
+        /// The keyboard or the reply request a bot attached to the message.
+        #[property(get, nullable)]
+        pub(super) reply_markup: RefCell<Option<model::BoxedReplyMarkup>>,
         /// The id of the media album this message belongs to, or 0 if it
         /// doesn't belong to one.
         #[property(get, set, construct_only)]
         pub(super) media_album_id: OnceCell<i64>,
+        /// The id of the forum topic this message belongs to, or 0 if the
+        /// chat isn't a forum.
+        #[property(get, set, construct_only)]
+        pub(super) topic_id: OnceCell<i32>,
+        /// The inline bot through which the message was sent, or 0.
+        #[property(get, set, construct_only)]
+        pub(super) via_bot_user_id: OnceCell<i64>,
         /// The media album displayed by the row of this message.
         ///
         /// This is only set on the *representative* of a media album, which
@@ -108,6 +118,14 @@ mod imp {
         #[property(get)]
         pub(super) album: glib::WeakRef<model::MediaAlbum>,
         pub(super) properties_fetched: Cell<bool>,
+        /// When the message was deleted, in seconds since the epoch, or 0 if
+        /// it was not. Only messages kept by the message archive stay in the
+        /// chat history once deleted.
+        #[property(get)]
+        pub(super) deleted_at: Cell<i64>,
+        /// Whether the message archive keeps this message, so that it can be
+        /// shown after it is deleted.
+        pub(super) is_archived: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -133,6 +151,15 @@ mod imp {
 
 glib::wrapper! {
     pub(crate) struct Message(ObjectSubclass<imp::Message>);
+}
+
+/// The id of the forum topic of a `MessageTopic`, or 0 if it isn't a topic of
+/// a forum.
+pub(crate) fn forum_topic_id(topic: Option<&tdlib::enums::MessageTopic>) -> i32 {
+    match topic {
+        Some(tdlib::enums::MessageTopic::Forum(topic)) => topic.forum_topic_id,
+        _ => 0,
+    }
 }
 
 impl Message {
@@ -167,6 +194,8 @@ impl Message {
                 td_message.reply_to.map(model::BoxedMessageReplyTo),
             )
             .property("media-album-id", td_message.media_album_id)
+            .property("topic-id", forum_topic_id(td_message.topic_id.as_ref()))
+            .property("via-bot-user-id", td_message.via_bot_user_id)
             .build();
 
         let imp = obj.imp();
@@ -180,6 +209,8 @@ impl Message {
         imp.content
             .replace(model::BoxedMessageContent(td_message.content));
         imp.is_edited.set(td_message.edit_date > 0);
+        imp.reply_markup
+            .replace(td_message.reply_markup.map(model::BoxedReplyMarkup));
 
         obj
     }
@@ -207,7 +238,8 @@ impl Message {
     /// context menu of a message is opened, and fetching them for every
     /// message in the history would be wasteful.
     pub(crate) fn fetch_properties(&self) {
-        if self.imp().properties_fetched.get() {
+        // TDLib does not know deleted messages any more.
+        if self.imp().properties_fetched.get() || self.is_deleted() {
             return;
         }
         self.imp().properties_fetched.set(true);
@@ -268,16 +300,19 @@ impl Message {
                 let new_content = model::BoxedMessageContent(data.new_content);
                 self.set_content(new_content);
             }
-            MessageEdited(data) => self.set_is_edited(data.edit_date > 0),
+            MessageEdited(data) => {
+                self.set_is_edited(data.edit_date > 0);
+                self.set_reply_markup(data.reply_markup.map(model::BoxedReplyMarkup));
+            }
             MessageInteractionInfo(data) => self.interaction_info().update(data.interaction_info),
             _ => {}
         }
     }
 
+    /// Deletes the message. A message that is already deleted, and only
+    /// kept by the message archive, is removed from the archive instead.
     pub(crate) async fn delete(&self, revoke: bool) -> Result<(), tdlib::types::Error> {
-        let chat = self.chat_();
-        tdlib::functions::delete_messages(chat.id(), vec![self.id()], revoke, chat.client_id()?)
-            .await
+        self.chat_().delete_messages(vec![self.id()], revoke).await
     }
 
     /// Adds the reaction to this message, or removes it if the current user
@@ -343,6 +378,116 @@ impl Message {
         );
         self.imp().content.replace(content);
         self.notify_content();
+    }
+
+    /// Whether the message was deleted (see `deleted-at`).
+    pub(crate) fn is_deleted(&self) -> bool {
+        self.deleted_at() != 0
+    }
+
+    /// Marks the message as deleted at `deleted_at`, keeping the first time
+    /// if it is already marked.
+    pub(crate) fn set_deleted_at(&self, deleted_at: i64) {
+        if self.is_deleted() || deleted_at == 0 {
+            return;
+        }
+        self.imp().deleted_at.set(deleted_at);
+        self.notify_deleted_at();
+    }
+
+    pub(crate) fn is_archived(&self) -> bool {
+        self.imp().is_archived.get()
+    }
+
+    pub(crate) fn set_archived(&self, is_archived: bool) {
+        self.imp().is_archived.set(is_archived);
+    }
+
+    /// The versions of the content of this message kept by the message
+    /// archive, from the oldest to the current one.
+    pub(crate) async fn versions(&self) -> Vec<model::MessageVersion> {
+        let chat = self.chat_();
+        let Some(session) = chat.session() else {
+            return Vec::new();
+        };
+        session
+            .message_archive()
+            .versions(chat.id(), self.id())
+            .await
+    }
+
+    fn set_reply_markup(&self, reply_markup: Option<model::BoxedReplyMarkup>) {
+        if self.reply_markup() == reply_markup {
+            return;
+        }
+        self.imp().reply_markup.replace(reply_markup);
+        self.notify_reply_markup();
+    }
+
+    /// The rows of the inline keyboard of the message, if it has one.
+    pub(crate) fn inline_keyboard(&self) -> Option<Vec<Vec<tdlib::types::InlineKeyboardButton>>> {
+        match self.reply_markup()?.0 {
+            tdlib::enums::ReplyMarkup::InlineKeyboard(data) if !data.rows.is_empty() => {
+                Some(data.rows)
+            }
+            _ => None,
+        }
+    }
+
+    /// The bot that handles the buttons of the message: the bot the message
+    /// was sent via, or else its sender.
+    pub(crate) fn bot_user(&self) -> Option<model::User> {
+        match self.via_bot_user_id() {
+            0 => self.sender().as_user().cloned(),
+            id => self.chat_().session_().try_user(id),
+        }
+    }
+
+    /// Sends the callback query of an inline button to the bot and returns
+    /// its answer.
+    pub(crate) async fn answer_callback_query(
+        &self,
+        payload: tdlib::enums::CallbackQueryPayload,
+    ) -> Result<tdlib::types::CallbackQueryAnswer, tdlib::types::Error> {
+        let chat = self.chat_();
+        let tdlib::enums::CallbackQueryAnswer::CallbackQueryAnswer(answer) =
+            tdlib::functions::get_callback_query_answer(
+                chat.id(),
+                self.id(),
+                payload,
+                chat.client_id()?,
+            )
+            .await?;
+        Ok(answer)
+    }
+
+    /// What pressing the login button `button_id` of the message does.
+    pub(crate) async fn login_url_info(
+        &self,
+        button_id: i64,
+    ) -> Result<tdlib::enums::LoginUrlInfo, tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::get_login_url_info(chat.id(), self.id(), button_id, chat.client_id()?)
+            .await
+    }
+
+    /// The URL that logs the user in to the website of the login button
+    /// `button_id`, after the user agreed.
+    pub(crate) async fn login_url(
+        &self,
+        button_id: i64,
+        allow_write_access: bool,
+    ) -> Result<String, tdlib::types::Error> {
+        let chat = self.chat_();
+        let tdlib::enums::HttpUrl::HttpUrl(url) = tdlib::functions::get_login_url(
+            chat.id(),
+            self.id(),
+            button_id,
+            allow_write_access,
+            chat.client_id()?,
+        )
+        .await?;
+        Ok(url.url)
     }
 
     fn set_is_edited(&self, is_edited: bool) {

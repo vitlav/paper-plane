@@ -62,6 +62,14 @@ directory.
   tone modifier; as TDLib, the fake sends the animation of the emoji without
   the modifier and `animatedEmoji.fitzpatrick_type`, and the app draws it with
   that skin tone (`animation` lines of `auto-state`).
+- **deleted-and-edited-messages-are-kept**: with `keep-deleted-messages` on,
+  Alice edits and deletes her messages (the `remote` events of the scenario,
+  played after the user sends a given text). The deleted message stays,
+  marked as deleted, the edit history lists both versions, a message the
+  user deletes is removed, and after a restart with the same profile (and
+  the server state of `archive-after-restart.json`) the archive still shows
+  both. The fake keeps a `td.binlog` in the database directory, as TDLib
+  does, so the restarted application finds the session again.
 
 ## Why a fake libtdjson (investigation, 2026-11)
 

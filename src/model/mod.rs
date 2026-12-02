@@ -20,9 +20,11 @@ mod client_state_logging_out;
 mod client_state_session;
 mod country_info;
 mod country_list;
+mod forum_topic;
 mod media_album;
 mod media_manager;
 mod message;
+mod message_archive;
 mod message_forward_info;
 mod message_interaction_info;
 mod reversed_list_model;
@@ -40,6 +42,7 @@ use tdlib::enums::ChatMemberStatus;
 use tdlib::enums::MessageContent;
 use tdlib::enums::MessageReplyTo;
 use tdlib::enums::MessageSendingState;
+use tdlib::enums::ReplyMarkup;
 use tdlib::enums::UserStatus;
 use tdlib::enums::UserType;
 use tdlib::types::AuthorizationStateWaitCode;
@@ -83,9 +86,17 @@ pub(crate) use self::client_state_logging_out::ClientStateLoggingOut;
 pub(crate) use self::client_state_session::ClientStateSession;
 pub(crate) use self::country_info::CountryInfo;
 pub(crate) use self::country_list::CountryList;
+pub(crate) use self::forum_topic::ForumTopic;
+pub(crate) use self::forum_topic::ForumTopicList;
 pub(crate) use self::media_album::MediaAlbum;
 pub(crate) use self::media_manager::MediaManager;
 pub(crate) use self::media_manager::MediaType;
+pub(crate) use self::message_archive::content_text as message_content_text;
+pub(crate) use self::message_archive::is_archivable as message_archive_is_archivable;
+pub(crate) use self::message_archive::ArchiveStatistics;
+pub(crate) use self::message_archive::DeletedMessage;
+pub(crate) use self::message_archive::MessageArchive;
+pub(crate) use self::message_archive::MessageVersion;
 pub(crate) use self::message::reaction_key;
 pub(crate) use self::message::reaction_type_from_key;
 pub(crate) use self::message::Message;
@@ -209,6 +220,21 @@ impl Default for BoxedMessageContent {
 #[derive(Clone, Debug, PartialEq, glib::Boxed)]
 #[boxed_type(name = "BoxedMessageReplyTo", nullable)]
 pub(crate) struct BoxedMessageReplyTo(pub(crate) MessageReplyTo);
+
+/// The keyboard or the reply request a bot attached to a message.
+#[derive(Clone, Debug, PartialEq, glib::Boxed)]
+#[boxed_type(name = "BoxedReplyMarkup", nullable)]
+pub(crate) struct BoxedReplyMarkup(pub(crate) ReplyMarkup);
+
+/// The button of a bot next to the composer that opens its Mini App.
+#[derive(Clone, Debug, PartialEq, glib::Boxed)]
+#[boxed_type(name = "BoxedBotMenuButton", nullable)]
+pub(crate) struct BoxedBotMenuButton(pub(crate) tdlib::types::BotMenuButton);
+
+/// The commands of a bot, for the commands menu of the composer.
+#[derive(Clone, Debug, Default, PartialEq, glib::Boxed)]
+#[boxed_type(name = "BoxedBotCommands")]
+pub(crate) struct BoxedBotCommands(pub(crate) Vec<tdlib::types::BotCommand>);
 
 #[derive(Clone, Debug, Default, PartialEq, glib::Boxed)]
 #[boxed_type(name = "BoxedScopeNotificationSettings", nullable)]

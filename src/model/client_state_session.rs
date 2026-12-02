@@ -2,11 +2,14 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::path::PathBuf;
 
 use glib::clone;
 use glib::prelude::*;
 use glib::subclass::prelude::*;
 use glib::Properties;
+use gtk::gio::prelude::SettingsExt;
 use gtk::glib;
 
 use crate::model;
@@ -49,6 +52,12 @@ mod imp {
         pub(super) channel_chats_notification_settings:
             RefCell<model::BoxedScopeNotificationSettings>,
         pub(super) media_manager: OnceCell<model::MediaManager>,
+        pub(super) message_archive: OnceCell<model::MessageArchive>,
+        /// Keeps the `message_archive` in sync with its settings.
+        pub(super) archive_settings: OnceCell<gtk::gio::Settings>,
+        /// The bots whose Mini Apps open without the warning about third
+        /// parties (`updateTrustedMiniAppBots`).
+        pub(super) trusted_mini_app_bots: RefCell<HashSet<i64>>,
     }
 
     #[glib::object_subclass]
@@ -147,6 +156,68 @@ impl ClientStateSession {
         self.imp()
             .media_manager
             .get_or_init(|| model::MediaManager::new(self))
+    }
+
+    /// Returns the archive of the deleted and edited messages of this
+    /// session.
+    ///
+    /// It is kept in the database directory of the session, so that it is
+    /// removed with it when the user logs out. It follows the
+    /// `keep-deleted-messages` setting; without the settings schema (unit
+    /// tests) it is disabled and only lives in memory.
+    pub(crate) fn message_archive(&self) -> model::MessageArchive {
+        let imp = self.imp();
+        imp.message_archive.get_or_init(|| {
+            let settings = gtk::gio::SettingsSchemaSource::default()
+                .and_then(|source| source.lookup(crate::config::APP_ID, true))
+                .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
+
+            let archive = match &settings {
+                Some(_) if !cfg!(test) => model::MessageArchive::open(
+                    utils::data_dir()
+                        .join(self.client_().database_info().0.directory_base_name)
+                        .join("message-archive.sqlite"),
+                ),
+                _ => model::MessageArchive::in_memory(),
+            };
+
+            if let Some(settings) = settings {
+                archive.set_enabled(settings.boolean("keep-deleted-messages"));
+                archive.prune(settings.uint("message-archive-retention-days"));
+                settings.connect_changed(
+                    Some("keep-deleted-messages"),
+                    clone!(
+                        #[weak(rename_to = obj)]
+                        self,
+                        move |settings, key| {
+                            obj.message_archive().set_enabled(settings.boolean(key));
+                        }
+                    ),
+                );
+                let _ = imp.archive_settings.set(settings);
+            }
+
+            archive
+        })
+        .clone()
+    }
+
+    /// Whether Telegram vouches for the Mini Apps of the bot.
+    pub(crate) fn is_trusted_mini_app_bot(&self, bot_user_id: UserId) -> bool {
+        self.imp()
+            .trusted_mini_app_bots
+            .borrow()
+            .contains(&bot_user_id)
+    }
+
+    /// The directory of the data the Mini Apps of a bot keep (cookies, local
+    /// storage, cache). It is in the database directory of the session, so
+    /// logging out removes it.
+    pub(crate) fn mini_app_dir(&self, bot_user_id: UserId) -> PathBuf {
+        utils::data_dir()
+            .join(&self.client_().database_info().0.directory_base_name)
+            .join("mini-apps")
+            .join(bot_user_id.to_string())
     }
 
     /// Returns the `model::Chat` of the specified id, if present.
@@ -470,6 +541,16 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            TrustedMiniAppBots(data) => {
+                self.imp()
+                    .trusted_mini_app_bots
+                    .replace(data.bot_user_ids.into_iter().collect());
+            }
+            ChatReplyMarkup(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
             ChatPhoto(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)
@@ -530,6 +611,16 @@ impl ClientStateSession {
                 }
             }
             ChatIsMarkedAsUnread(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
+            ForumTopicInfo(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.info.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
+            ForumTopic(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)
                 }
@@ -668,6 +759,12 @@ impl ClientStateSession {
                 Some(user) => user.update_status(data.status),
                 None => log::warn!("Dropping the status of the unknown user {}", data.user_id),
             },
+            UserFullInfo(data) => {
+                let user = self.imp().users.borrow().get(&data.user_id).cloned();
+                if let Some(user) = user {
+                    user.update_full_info(data.user_full_info);
+                }
+            }
             _ => {}
         }
     }

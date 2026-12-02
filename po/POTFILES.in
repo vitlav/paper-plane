@@ -94,6 +94,8 @@ src/ui/session/content/chat_picker_dialog.blp
 src/ui/session/content/chat_picker_dialog.rs
 src/ui/session/content/event_row.blp
 src/ui/session/content/event_row.rs
+src/ui/session/content/forum_topics_view.blp
+src/ui/session/content/forum_topics_view.rs
 src/ui/session/content/media_viewer.blp
 src/ui/session/content/message_menu.blp
 src/ui/session/content/message_row/base.blp
@@ -105,6 +107,7 @@ src/ui/session/content/message_row/document/mod.blp
 src/ui/session/content/message_row/document/mod.rs
 src/ui/session/content/message_row/document/status_indicator.blp
 src/ui/session/content/message_row/document/status_indicator.rs
+src/ui/session/content/message_row/edit_history.rs
 src/ui/session/content/message_row/indicators.blp
 src/ui/session/content/message_row/indicators.rs
 src/ui/session/content/message_row/label.blp

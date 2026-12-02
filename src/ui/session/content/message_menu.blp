@@ -45,6 +45,18 @@ menu model {
     }
 
     item {
+      label: _("Edit _History");
+      action: "message-row.show-edit-history";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("_Remove Deleted Message");
+      action: "message-row.forget-deleted";
+      hidden-when: "action-disabled";
+    }
+
+    item {
       label: _("Open");
       action: "message-row.open";
       hidden-when: "action-disabled";

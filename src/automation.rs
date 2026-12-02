@@ -161,6 +161,15 @@ impl Application {
             },
         );
         self.add_auto_action(
+            "auto-open-topic",
+            Some(glib::VariantTy::INT32),
+            |app, p| match p.and_then(|p| p.get::<i32>()) {
+                Some(topic_id) => app.auto_open_topic(topic_id),
+                None => log::warn!("auto-open-topic: missing topic id"),
+            },
+        );
+        self.add_auto_action("auto-back", None, |app, _| app.auto_back());
+        self.add_auto_action(
             "auto-send-text",
             Some(glib::VariantTy::STRING),
             |app, p| match p.and_then(|p| p.get::<String>()) {
@@ -202,6 +211,14 @@ impl Application {
             |app, p| match p.and_then(|p| p.get::<i64>()) {
                 Some(id) => app.auto_message_menu(id),
                 None => log::warn!("auto-message-menu: missing message id"),
+            },
+        );
+        self.add_auto_action(
+            "auto-edit-history",
+            Some(glib::VariantTy::INT64),
+            |app, p| match p.and_then(|p| p.get::<i64>()) {
+                Some(id) => app.auto_edit_history(id),
+                None => log::warn!("auto-edit-history: missing message id"),
             },
         );
         self.add_auto_action(
@@ -431,6 +448,60 @@ impl Application {
         });
     }
 
+    /// The row of a shown message of the open chat.
+    fn message_row(&self, id: i64) -> Option<ui::MessageRow> {
+        descendants::<ui::MessageRow>(self.chat_history()?.upcast_ref())
+            .into_iter()
+            .find(|row| {
+                row.message()
+                    .downcast_ref::<model::Message>()
+                    .is_some_and(|message| message.id() == id)
+            })
+    }
+
+    /// Opens the edit history of a shown message, as its menu item does,
+    /// and writes the versions the dialog lists to `edit-history.txt` (one
+    /// `<title>\t<subtitle>` line each), then closes the dialog.
+    fn auto_edit_history(&self, id: i64) {
+        let (Some(window), Some(row)) = (self.auto_window(), self.message_row(id)) else {
+            log::warn!("auto-edit-history: message {id} is not shown");
+            return;
+        };
+        if let Err(e) = row.activate_action("message-row.show-edit-history", None) {
+            log::warn!("auto-edit-history: {e}");
+            return;
+        }
+
+        let mut tries = 0;
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            tries += 1;
+            let Some(dialog) = window.visible_dialog() else {
+                return if tries < 30 {
+                    glib::ControlFlow::Continue
+                } else {
+                    log::warn!("auto-edit-history: no dialog");
+                    glib::ControlFlow::Break
+                };
+            };
+            let mut out = String::new();
+            for row in descendants::<adw::ActionRow>(dialog.upcast_ref()) {
+                out.push_str(&format!(
+                    "{}\t{}\n",
+                    row.title(),
+                    row.subtitle().unwrap_or_default()
+                ));
+            }
+            if out.is_empty() {
+                if let Some(status) = descendant::<adw::StatusPage>(dialog.upcast_ref()) {
+                    out.push_str(&format!("empty\t{}\n", status.title()));
+                }
+            }
+            write_artifact("edit-history.txt", out.as_bytes());
+            dialog.close();
+            glib::ControlFlow::Break
+        });
+    }
+
     /// Renders the main window to `<output_dir>/<name>.png`, through the
     /// renderer of the window, so no compositor is needed.
     fn auto_screenshot(&self, name: &str) {
@@ -483,8 +554,30 @@ impl Application {
         let history = self
             .auto_window()
             .and_then(|w| descendant::<ui::ChatHistory>(w.upcast_ref()));
-        if let Some(chat) = history.and_then(|h| h.chat()) {
+        if let Some(chat) = history.as_ref().and_then(|h| h.chat()) {
             out.push_str(&format!("open-chat\t{}\t{}\n", chat.id(), chat.title()));
+            if let Some(topics) = chat.forum_topics() {
+                for topic in topics.iter::<model::ForumTopic>().flatten() {
+                    out.push_str(&format!(
+                        "topic\t{}\t{}\t{}\n",
+                        topic.id(),
+                        topic.name(),
+                        topic.unread_count()
+                    ));
+                }
+            }
+            if let Some(topic) = history.as_ref().and_then(|h| h.topic()) {
+                out.push_str(&format!("open-topic\t{}\t{}\n", topic.id(), topic.name()));
+            }
+            if let Some(view) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::Content>(w.upcast_ref()))
+                .and_then(|c| descendant::<adw::NavigationView>(c.upcast_ref()))
+                .and_then(|v| v.visible_page())
+                .and_then(|p| p.tag())
+            {
+                out.push_str(&format!("content-page\t{view}\n"));
+            }
             if let Some(model) = chat.history() {
                 out.push_str(&format!(
                     "history\t{}\t{}\n",
@@ -524,6 +617,12 @@ impl Application {
                             "can-edit\t{}\t{}\n",
                             message.id(),
                             message.can_be_edited()
+                        ));
+                        out.push_str(&format!(
+                            "archive\t{}\t{}\t{}\n",
+                            message.id(),
+                            if message.is_deleted() { "deleted" } else { "-" },
+                            if message.is_edited() { "edited" } else { "-" },
                         ));
                     }
                 }
@@ -609,6 +708,11 @@ impl Application {
                     replies.push(texts.join(" | "));
                 }
             });
+            let deleted_rows = descendants::<ui::MessageRow>(history.upcast_ref())
+                .iter()
+                .filter(|row| row.has_css_class("deleted-message"))
+                .count();
+            out.push_str(&format!("deleted-rows\t{deleted_rows}\n"));
             out.push_str(&format!("pictures\t{pictures}\n"));
             out.push_str(&format!("download-offers\t{downloads}\n"));
             if let Some(scrolled) = descendant::<gtk::ScrolledWindow>(history.upcast_ref()) {
@@ -733,7 +837,7 @@ impl Application {
             log::warn!("auto-send-file: no open chat");
             return;
         };
-        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, path, 0);
+        let send_window = ui::SendMediaWindow::new(window.upcast_ref(), &chat, None, path, 0);
         utils::spawn(async move { send_window.send(as_file).await });
     }
 
@@ -807,6 +911,38 @@ impl Application {
         // when the window is as narrow as a phone.
         if let Some(split_view) = descendant::<adw::NavigationSplitView>(window.upcast_ref()) {
             split_view.set_show_content(true);
+        }
+    }
+
+    /// Opens the topic `topic_id` of the open forum, as a click on its row
+    /// in the topic list does.
+    fn auto_open_topic(&self, topic_id: i32) {
+        let Some(window) = self.auto_window() else {
+            return;
+        };
+        let Some(content) = descendant::<ui::Content>(window.upcast_ref()) else {
+            return;
+        };
+        match content
+            .chat()
+            .and_then(|chat| chat.forum_topics())
+            .and_then(|topics| topics.topic(topic_id))
+        {
+            Some(topic) => content.open_topic(&topic),
+            None => log::warn!("auto-open-topic: no topic {topic_id}"),
+        }
+    }
+
+    /// Goes back from the messages of a topic to the topic list, as the back
+    /// button does.
+    fn auto_back(&self) {
+        let Some(window) = self.auto_window() else {
+            return;
+        };
+        if let Some(view) = descendant::<ui::Content>(window.upcast_ref())
+            .and_then(|c| descendant::<adw::NavigationView>(c.upcast_ref()))
+        {
+            view.pop();
         }
     }
 

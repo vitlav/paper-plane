@@ -88,9 +88,11 @@ impl Engine {
                 photo: false,
                 document: None,
                 voice: None,
+                topic: None,
                 animated_emoji: false,
                 reply_to: None,
                 reactions: vec![],
+                edited: false,
             });
             let mut all: Vec<_> = filler.collect();
             all.append(&mut chat.messages);
@@ -104,7 +106,11 @@ impl Engine {
                 .messages
                 .iter()
                 .map(|m| {
-                    let sender = if m.outgoing { scenario.me.id } else { chat.with.id };
+                    let sender = match (&chat.forum, m.outgoing) {
+                        (_, true) => scenario.me.id,
+                        (Some(forum), false) => forum.author.id,
+                        (None, false) => chat.with.id,
+                    };
                     let mut message = scenario::text_message(
                         chat.with.id,
                         m.id,
@@ -133,7 +139,15 @@ impl Engine {
                         data.text.entities = scenario::url_entities(&m.text);
                     }
                     message.reply_to = m.reply_to.map(|id| scenario::reply_to(chat.with.id, id));
+                    if chat.forum.is_some() {
+                        message.topic_id = scenario::message_topic(
+                            m.topic.unwrap_or(scenario::GENERAL_TOPIC_ID),
+                        );
+                    }
                     message.interaction_info = scenario::interaction_info(&m.reactions);
+                    if m.edited {
+                        message.edit_date = message.date + 60;
+                    }
                     (m.id, message)
                 })
                 .collect();
@@ -289,6 +303,18 @@ impl Engine {
             | "optimizeStorage" => self.ok(client_id, extra),
 
             "setTdlibParameters" => {
+                // Like TDLib, keep a binlog in the database directory, by
+                // which the application finds the session again.
+                if let Some(dir) = request["database_directory"].as_str().filter(|d| !d.is_empty()) {
+                    let name = if request["use_test_dc"].as_bool() == Some(true) {
+                        "td_test.binlog"
+                    } else {
+                        "td.binlog"
+                    };
+                    let dir = std::path::Path::new(dir);
+                    let _ = std::fs::create_dir_all(dir)
+                        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(dir.join(name)));
+                }
                 self.ok(client_id, extra);
                 match self.scenario.auth.as_str() {
                     "ready" => self.ready(client_id),
@@ -639,6 +665,54 @@ impl Engine {
                 self.emit(client_id, stickers, extra);
             }
             "sendMessage" => self.send_message(client_id, request, extra),
+            "getForumTopics" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                // All the topics are on the first page.
+                let topics = if request["offset_forum_topic_id"].as_i64().unwrap_or_default() == 0 {
+                    self.forum_topics(chat_id)
+                } else {
+                    vec![]
+                };
+                self.emit(
+                    client_id,
+                    enums::ForumTopics::ForumTopics(types::ForumTopics {
+                        total_count: topics.len() as i32,
+                        topics,
+                        next_offset_date: 0,
+                        next_offset_message_id: 0,
+                        next_offset_forum_topic_id: 0,
+                    }),
+                    extra,
+                );
+            }
+            "getForumTopic" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let id = request["forum_topic_id"].as_i64().unwrap_or_default() as i32;
+                match self
+                    .forum_topics(chat_id)
+                    .into_iter()
+                    .find(|t| t.info.forum_topic_id == id)
+                {
+                    Some(topic) => self.emit(client_id, enums::ForumTopic::ForumTopic(topic), extra),
+                    None => self.error(client_id, extra, 400, "Topic not found"),
+                }
+            }
+            "getForumTopicHistory" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let topic_id = request["forum_topic_id"].as_i64().unwrap_or_default() as i32;
+                let from = request["from_message_id"].as_i64().unwrap_or_default();
+                let offset = request["offset"].as_i64().unwrap_or_default();
+                let limit = request["limit"].as_i64().unwrap_or(50).max(0) as usize;
+                let messages = self.topic_history(chat_id, topic_id, from, offset, limit);
+                self.emit(
+                    client_id,
+                    enums::Messages::Messages(types::Messages {
+                        total_count: messages.len() as i32,
+                        messages: messages.into_iter().map(Some).collect(),
+                    }),
+                    extra,
+                );
+            }
             "forwardMessages" => self.forward_messages(client_id, request, extra),
             "deleteMessages" => self.delete_messages(client_id, request, extra),
             "close" => {
@@ -655,8 +729,18 @@ impl Engine {
         let chats = self.scenario.chats.clone();
         let count = chats.len() as i64;
         for (i, spec) in chats.iter().enumerate() {
-            let user = scenario::user(&spec.with);
-            self.update(client_id, enums::Update::User(types::UpdateUser { user }));
+            if let Some(forum) = &spec.forum {
+                let user = scenario::user(&forum.author);
+                self.update(client_id, enums::Update::User(types::UpdateUser { user }));
+                let supergroup = scenario::forum_supergroup(spec.with.id);
+                self.update(
+                    client_id,
+                    enums::Update::Supergroup(types::UpdateSupergroup { supergroup }),
+                );
+            } else {
+                let user = scenario::user(&spec.with);
+                self.update(client_id, enums::Update::User(types::UpdateUser { user }));
+            }
 
             let last = self.messages[&spec.with.id].values().next_back().cloned();
             let last_read = last
@@ -671,7 +755,11 @@ impl Engine {
                     }
                 })
                 .unwrap_or(0);
-            let chat = scenario::private_chat(spec, last_read);
+            let chat = if spec.forum.is_some() {
+                scenario::forum_chat(spec, last_read)
+            } else {
+                scenario::private_chat(spec, last_read)
+            };
             self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
 
             // The first chat of the scenario is on top.
@@ -708,6 +796,53 @@ impl Engine {
             return vec![];
         };
         let newest_first: Vec<&types::Message> = messages.values().rev().collect();
+        let start = if from == 0 {
+            0
+        } else {
+            newest_first.iter().position(|m| m.id <= from).unwrap_or(newest_first.len())
+        } as i64;
+        let start = (start + offset).clamp(0, newest_first.len() as i64) as usize;
+        newest_first[start..].iter().take(limit).map(|m| (*m).clone()).collect()
+    }
+
+    /// The topics of the forum `chat_id`, with their last messages.
+    fn forum_topics(&self, chat_id: i64) -> Vec<types::ForumTopic> {
+        let Some(spec) = self.scenario.chats.iter().find(|c| c.with.id == chat_id) else {
+            return vec![];
+        };
+        let Some(forum) = &spec.forum else {
+            return vec![];
+        };
+        let mut topics: Vec<types::ForumTopic> = forum
+            .topics
+            .iter()
+            .map(|topic| {
+                let last = self
+                    .topic_history(chat_id, topic.id, 0, 0, 1)
+                    .into_iter()
+                    .next();
+                scenario::forum_topic(chat_id, topic, last, forum.author.id)
+            })
+            .collect();
+        topics.sort_by_key(|t| std::cmp::Reverse(t.order));
+        topics
+    }
+
+    /// Like [`Self::history`], for the messages of a forum topic.
+    fn topic_history(
+        &self,
+        chat_id: i64,
+        topic_id: i32,
+        from: i64,
+        offset: i64,
+        limit: usize,
+    ) -> Vec<types::Message> {
+        let Some(messages) = self.messages.get(&chat_id) else {
+            return vec![];
+        };
+        let topic = scenario::message_topic(topic_id);
+        let newest_first: Vec<&types::Message> =
+            messages.values().rev().filter(|m| m.topic_id == topic).collect();
         let start = if from == 0 {
             0
         } else {
@@ -871,6 +1006,9 @@ impl Engine {
                 return;
             }
         };
+        let topic = request["topic_id"]["forum_topic_id"]
+            .as_i64()
+            .and_then(|id| scenario::message_topic(id as i32));
         // A reply to a message (message_id 0 is no reply)
         let reply_to = match request["reply_to"]["message_id"].as_i64() {
             Some(id) if id != 0 => Some(scenario::reply_to(chat_id, id)),
@@ -882,6 +1020,7 @@ impl Engine {
                 message.content = content;
             }
             message.reply_to = reply_to.clone();
+            message.topic_id = topic.clone();
             message
         };
 
@@ -910,6 +1049,69 @@ impl Engine {
                 old_message_id: pending_id,
             }),
         );
+
+        self.play_remote_events(client_id, &text);
+    }
+
+    /// Plays the edits and deletions of the other participants that follow
+    /// the sent `text`, as TDLib reports them: the new content, then the
+    /// date of the edit; deletions as permanent ones.
+    fn play_remote_events(&mut self, client_id: i32, text: &str) {
+        let events: Vec<scenario::RemoteEvent> = self
+            .scenario
+            .remote
+            .iter()
+            .filter(|event| event.after_sent == text)
+            .cloned()
+            .collect();
+        for event in events {
+            let Some(messages) = self.messages.get_mut(&event.chat) else {
+                continue;
+            };
+            if let Some(edit) = &event.edit {
+                let edit_date = self.scenario.now + 2;
+                if let Some(message) = messages.get_mut(&edit.message) {
+                    if let enums::MessageContent::MessageText(data) = &mut message.content {
+                        data.text.text = edit.text.clone();
+                        data.text.entities = scenario::url_entities(&edit.text);
+                    }
+                    message.edit_date = edit_date;
+                    let new_content = message.content.clone();
+                    self.update(
+                        client_id,
+                        enums::Update::MessageContent(types::UpdateMessageContent {
+                            chat_id: event.chat,
+                            message_id: edit.message,
+                            new_content,
+                        }),
+                    );
+                    self.update(
+                        client_id,
+                        enums::Update::MessageEdited(types::UpdateMessageEdited {
+                            chat_id: event.chat,
+                            message_id: edit.message,
+                            edit_date,
+                            reply_markup: None,
+                        }),
+                    );
+                }
+            }
+            if !event.delete.is_empty() {
+                let messages = self.messages.get_mut(&event.chat).unwrap();
+                for id in &event.delete {
+                    messages.remove(id);
+                }
+                self.update(
+                    client_id,
+                    enums::Update::DeleteMessages(types::UpdateDeleteMessages {
+                        chat_id: event.chat,
+                        message_ids: event.delete.clone(),
+                        is_permanent: true,
+                        from_cache: false,
+                    }),
+                );
+            }
+        }
     }
 }
 
@@ -1088,6 +1290,50 @@ mod tests {
         let out = drain(&mut e);
         assert_eq!(out.last().unwrap()["@type"], "error");
         assert_eq!(out.last().unwrap()["message"], "injected");
+    }
+
+    /// A sent text plays the edits and deletions that follow it, as updates
+    /// that parse as TDLib types, and the history changes accordingly.
+    #[test]
+    fn sent_texts_play_remote_events() {
+        let mut scenario: Scenario = serde_json::from_str(scenario::DEFAULT_SCENARIO).unwrap();
+        scenario.remote = serde_json::from_str(
+            r#"[{"after_sent": "go", "chat": 1001, "edit": {"message": 1, "text": "edited"}, "delete": [2]}]"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(scenario, None);
+        let c = e.create_client();
+        let send = |e: &mut Engine, text: &str| {
+            e.send(
+                c,
+                &format!(
+                    r#"{{"@type":"sendMessage","chat_id":1001,"input_message_content":{{"@type":"inputMessageText","text":{{"@type":"formattedText","text":"{text}","entities":[]}}}},"@extra":1}}"#
+                ),
+            );
+            drain(e)
+        };
+
+        let out = send(&mut e, "other");
+        assert!(!types(&out).contains(&"updateDeleteMessages".to_owned()));
+
+        let out = send(&mut e, "go");
+        let types = types(&out);
+        let tail: Vec<&str> = types.iter().rev().take(3).rev().map(String::as_str).collect();
+        assert_eq!(tail, ["updateMessageContent", "updateMessageEdited", "updateDeleteMessages"]);
+        for value in out.iter().filter(|v| v.get("@extra").is_none()) {
+            let update: Result<enums::Update, _> = serde_json::from_value(value.clone());
+            assert!(update.is_ok(), "{value}: {update:?}");
+        }
+        let history: Vec<(i64, String)> = e
+            .history(1001, 0, 0, 10)
+            .into_iter()
+            .map(|m| match m.content {
+                enums::MessageContent::MessageText(data) => (m.id, data.text.text),
+                _ => (m.id, String::new()),
+            })
+            .collect();
+        assert!(history.contains(&(1, "edited".to_owned())), "{history:?}");
+        assert!(!history.iter().any(|(id, _)| *id == 2), "{history:?}");
     }
 
     #[test]

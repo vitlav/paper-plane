@@ -238,6 +238,107 @@ pub(crate) fn add_basic_group_chat(
     )
 }
 
+/// Adds a forum supergroup chat with the id `id`, whose supergroup has the
+/// id `-id`.
+pub(crate) fn add_forum_chat(session: &model::ClientStateSession, id: ChatId) -> model::Chat {
+    let supergroup_id = -id;
+    session.handle_update(enums::Update::Supergroup(types::UpdateSupergroup {
+        supergroup: types::Supergroup {
+            id: supergroup_id,
+            has_forum_sidebar: false,
+            usernames: None,
+            date: DAY,
+            status: enums::ChatMemberStatus::Member(types::ChatMemberStatusMember {
+                member_until_date: 0,
+            }),
+            member_count: 137,
+            boost_level: 0,
+            has_automatic_translation: false,
+            has_linked_chat: false,
+            has_location: false,
+            sign_messages: false,
+            show_message_sender: false,
+            join_to_send_messages: false,
+            join_by_request: false,
+            is_slow_mode_enabled: false,
+            is_channel: false,
+            is_broadcast_group: false,
+            is_forum: true,
+            is_direct_messages_group: false,
+            is_administered_direct_messages_group: false,
+            verification_status: None,
+            has_direct_messages_group: false,
+            has_forum_tabs: false,
+            restriction_info: None,
+            paid_message_star_count: 0,
+            active_story_state: None,
+        },
+    }));
+    add_chat_of_type(
+        session,
+        id,
+        enums::ChatType::Supergroup(types::ChatTypeSupergroup {
+            supergroup_id,
+            is_channel: false,
+        }),
+        "Forum",
+    )
+}
+
+/// A topic of the forum `chat_id` without messages.
+pub(crate) fn forum_topic(
+    chat_id: ChatId,
+    id: i32,
+    name: &str,
+    order: i64,
+    is_general: bool,
+) -> types::ForumTopic {
+    types::ForumTopic {
+        info: types::ForumTopicInfo {
+            chat_id,
+            forum_topic_id: id,
+            name: name.to_owned(),
+            icon: types::ForumTopicIcon {
+                color: 0x6FB9F0,
+                custom_emoji_id: 0,
+            },
+            creation_date: DAY,
+            creator_id: enums::MessageSender::User(types::MessageSenderUser { user_id: ME }),
+            is_general,
+            is_outgoing: false,
+            is_closed: false,
+            is_hidden: false,
+            is_name_implicit: false,
+        },
+        last_message: None,
+        order,
+        is_pinned: false,
+        unread_count: 0,
+        last_read_inbox_message_id: 0,
+        last_read_outbox_message_id: 0,
+        unread_mention_count: 0,
+        unread_reaction_count: 0,
+        unread_poll_vote_count: 0,
+        notification_settings: notification_settings(),
+        draft_message: None,
+    }
+}
+
+/// A text message of the forum `chat_id` in the topic `topic_id`.
+pub(crate) fn topic_message(
+    chat_id: ChatId,
+    id: MessageId,
+    topic_id: i32,
+    content: &str,
+) -> types::Message {
+    types::Message {
+        topic_id: Some(enums::MessageTopic::Forum(types::MessageTopicForum {
+            forum_topic_id: topic_id,
+        })),
+        ..message(chat_id, id, DAY, 0, text(content))
+    }
+}
+
 /// The forward info of a message originally sent by the user `user_id`.
 pub(crate) fn forwarded_from(user_id: i64) -> Option<types::MessageForwardInfo> {
     Some(types::MessageForwardInfo {

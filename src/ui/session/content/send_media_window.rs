@@ -20,6 +20,8 @@ mod imp {
         pub(super) chat: glib::WeakRef<model::Chat>,
         pub(super) path: OnceCell<String>,
         pub(super) reply_to: OnceCell<i64>,
+        /// The forum topic that the photo is sent to, if any.
+        pub(super) topic: OnceCell<Option<tdlib::enums::MessageTopic>>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
         #[template_child]
         pub(super) toast_overlay: TemplateChild<adw::ToastOverlay>,
@@ -126,6 +128,7 @@ impl SendMediaWindow {
     pub(crate) fn new(
         parent: &gtk::Window,
         chat: &model::Chat,
+        topic: Option<tdlib::enums::MessageTopic>,
         path: String,
         reply_to: i64,
     ) -> Self {
@@ -152,6 +155,7 @@ impl SendMediaWindow {
         imp.chat.set(Some(chat));
         imp.path.set(path).unwrap();
         imp.reply_to.set(reply_to).unwrap();
+        imp.topic.set(topic).unwrap();
 
         obj
     }
@@ -235,14 +239,18 @@ impl SendMediaWindow {
         let chat_id = chat.id();
         let client_id = chat.session_().client_().id();
 
-        let reply_to = Some(InputMessageReplyTo::Message(InputMessageReplyToMessage {
-            message_id: *imp.reply_to.get().unwrap(),
-            quote: None,
-            checklist_task_id: 0,
-            poll_option_id: String::new(),
-        }));
+        let reply_to_message_id = *imp.reply_to.get().unwrap();
+        let reply_to = (reply_to_message_id != 0).then(|| {
+            InputMessageReplyTo::Message(InputMessageReplyToMessage {
+                message_id: reply_to_message_id,
+                quote: None,
+                checklist_task_id: 0,
+                poll_option_id: String::new(),
+            })
+        });
+        let topic = imp.topic.get().cloned().flatten();
 
-        match tdlib::functions::send_message(chat_id, None, reply_to, None, content, client_id)
+        match tdlib::functions::send_message(chat_id, topic, reply_to, None, content, client_id)
             .await
         {
             Ok(_) => self.close(),

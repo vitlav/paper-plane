@@ -15,6 +15,16 @@ template $PaplMessageIndicators {
     Label reply_count_label {}
   }
 
-  Label message_info_label {}
+  Image deleted_icon {
+    icon-name: "user-trash-symbolic";
+    visible: false;
+  }
+
+  Label message_info_label {
+    GestureClick {
+      released => $on_info_released();
+    }
+  }
+
   Image sending_state_icon {}
 }

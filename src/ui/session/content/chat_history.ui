@@ -183,6 +183,8 @@
                         <binding name="chat">
                           <lookup name="chat">PaplChatHistory</lookup>
                         </binding>
+                        <property name="topic" bind-source="PaplChatHistory"
+                          bind-property="topic" bind-flags="sync-create"/>
                       </object>
                     </property>
                   </object>
