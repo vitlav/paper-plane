@@ -170,6 +170,23 @@ impl Application {
         ));
         self.add_action(&action_select_chat);
 
+        // Mark chat as read, from a notification button. The window is not
+        // shown, the app may keep running in the background.
+        let action_mark_chat_read = gio::SimpleAction::new(
+            "mark-chat-read",
+            Some(glib::VariantTy::new("(ixx)").unwrap()),
+        );
+        action_mark_chat_read.connect_activate(clone!(
+            #[weak(rename_to = app)]
+            self,
+            move |_, data| {
+                let (client_id, chat_id, message_id) = data.unwrap().get().unwrap();
+                app.main_window()
+                    .mark_chat_read(client_id, chat_id, message_id);
+            }
+        ));
+        self.add_action(&action_mark_chat_read);
+
         // New login on production server
         let action_new_login_production_server =
             gio::SimpleAction::new("new-login-production-server", None);

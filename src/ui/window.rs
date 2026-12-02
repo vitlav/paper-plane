@@ -1,3 +1,6 @@
+use std::cell::OnceCell;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::subclass::prelude::*;
@@ -26,6 +29,7 @@ mod imp {
     #[template(resource = "/app/drey/paper-plane/ui/window.ui")]
     pub(crate) struct Window {
         pub(super) settings: utils::PaperPlaneSettings,
+        pub(super) notifier: OnceCell<Rc<Notifier>>,
         #[template_child]
         pub(super) client_manager_view: TemplateChild<ui::ClientManagerView>,
     }
@@ -165,16 +169,46 @@ impl Window {
         notification_group: model::BoxedUpdateNotificationGroup,
         session: &model::ClientStateSession,
     ) {
-        let app = self.application().unwrap();
-        let send_app = app.downgrade();
-        let send: SendNotification = Rc::new(move |id, notification| {
-            if let Some(app) = send_app.upgrade() {
-                app.send_notification(Some(id), notification);
+        handle_notification_group(notification_group.0, session, &self.notifier());
+    }
+
+    /// Marks a chat as read up to the given message, for the "Mark as Read"
+    /// button of a notification: the chat does not need to be opened.
+    pub(crate) fn mark_chat_read(&self, client_id: ClientId, chat_id: ChatId, message_id: i64) {
+        self.notifier()
+            .withdraw(&chat_notification_id(client_id, chat_id));
+
+        utils::spawn(async move {
+            if let Err(e) =
+                tdlib::functions::view_messages(chat_id, vec![message_id], None, true, client_id)
+                    .await
+            {
+                log::warn!("Failed to mark chat {chat_id} as read: {e:?}");
             }
         });
-        handle_notification_group(notification_group.0, session, send, &|id| {
-            app.withdraw_notification(id)
-        });
+    }
+
+    fn notifier(&self) -> Rc<Notifier> {
+        self.imp()
+            .notifier
+            .get_or_init(|| {
+                let send_window = self.downgrade();
+                let withdraw_window = self.downgrade();
+                Rc::new(Notifier::new(
+                    move |id, notification| {
+                        if let Some(app) = send_window.upgrade().and_then(|w| w.application()) {
+                            app.send_notification(Some(id), notification);
+                        }
+                    },
+                    move |id| {
+                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application())
+                        {
+                            app.withdraw_notification(id);
+                        }
+                    },
+                ))
+            })
+            .clone()
     }
 
     pub(crate) fn save_window_size(&self) -> Result<(), glib::BoolError> {
@@ -204,8 +238,95 @@ impl Window {
     }
 }
 
+/// The id under which the notification of a chat is shown. Using one id per
+/// chat makes a new message replace the previous notification instead of
+/// piling up, like the Telegram client on Android.
+fn chat_notification_id(client_id: ClientId, chat_id: ChatId) -> String {
+    format!("chat-{client_id}-{chat_id}")
+}
+
 /// Sends a notification under the given id.
-type SendNotification = Rc<dyn Fn(&str, &gio::Notification)>;
+type SendNotification = dyn Fn(&str, &gio::Notification);
+
+/// Sends and withdraws the notifications, and remembers the one shown for
+/// each chat, so that an avatar loaded late does not bring back an older or a
+/// withdrawn notification.
+pub(crate) struct Notifier {
+    send: Box<SendNotification>,
+    withdraw: Box<dyn Fn(&str)>,
+    shown: RefCell<HashMap<String, gio::Notification>>,
+}
+
+impl std::fmt::Debug for Notifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Notifier")
+            .field("shown", &self.shown.borrow().keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Notifier {
+    pub(crate) fn new(
+        send: impl Fn(&str, &gio::Notification) + 'static,
+        withdraw: impl Fn(&str) + 'static,
+    ) -> Self {
+        Self {
+            send: Box::new(send),
+            withdraw: Box::new(withdraw),
+            shown: Default::default(),
+        }
+    }
+
+    fn show(&self, id: &str, notification: &gio::Notification) {
+        self.shown
+            .borrow_mut()
+            .insert(id.to_owned(), notification.clone());
+        (self.send)(id, notification);
+    }
+
+    /// Sends the notification again (e.g. with the avatar added) if it is
+    /// still the one shown under the id.
+    fn update(&self, id: &str, notification: &gio::Notification) {
+        if self.shown.borrow().get(id) == Some(notification) {
+            (self.send)(id, notification);
+        }
+    }
+
+    fn withdraw(&self, id: &str) {
+        self.shown.borrow_mut().remove(id);
+        (self.withdraw)(id);
+    }
+}
+
+/// The most characters of a paragraph shown in a notification.
+const NOTIFICATION_EXCERPT_MAX_CHARS: usize = 200;
+
+/// The first paragraph of a message, cut at a word boundary when it is longer
+/// than `NOTIFICATION_EXCERPT_MAX_CHARS`, followed by "…" when anything was
+/// left out. Long posts, e.g. of channels, otherwise fill the whole
+/// notification.
+fn notification_excerpt(text: &str) -> String {
+    let text = text.trim();
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let Some(paragraph) = lines.next() else {
+        return String::new();
+    };
+    let mut truncated = lines.next().is_some();
+
+    let mut excerpt = paragraph.to_owned();
+    if let Some((cut, _)) = paragraph.char_indices().nth(NOTIFICATION_EXCERPT_MAX_CHARS) {
+        // Cut at the last space before the limit, unless it is a single word.
+        let head = &paragraph[..cut];
+        let end = head.rfind(char::is_whitespace).unwrap_or(cut);
+        excerpt = head[..end].trim_end().to_owned();
+        truncated = true;
+    }
+
+    if truncated {
+        excerpt.push('…');
+    }
+    excerpt
+}
 
 /// The title and the body of a notification, `None` for the types that are
 /// not shown.
@@ -216,7 +337,7 @@ fn notification_text(
     match notification_type {
         tdlib::enums::NotificationType::NewMessage(data) => {
             let message = model::Message::new(chat, data.message);
-            let mut body = strings::message_content(&message);
+            let mut body = notification_excerpt(&strings::message_content(&message));
 
             // Add the sender's name to the body if the chat is a group
             if matches!(chat.chat_type(), model::ChatType::BasicGroup(_))
@@ -238,20 +359,25 @@ fn notification_text(
     }
 }
 
-/// Sends the added notifications of a group at once, also when the avatar of
-/// the chat is not downloaded yet (it is added when it is), and withdraws the
-/// removed ones.
+/// Shows the latest notification of a group as the single notification of its
+/// chat, also when the avatar of the chat is not downloaded yet (it is added
+/// when it is), and withdraws it when the group gets empty (the chat was read).
 fn handle_notification_group(
     notification_group: tdlib::types::UpdateNotificationGroup,
     session: &model::ClientStateSession,
-    send: SendNotification,
-    withdraw: &dyn Fn(&str),
+    notifier: &Rc<Notifier>,
 ) {
     log::debug!(
-        "Handling notification group update: {} added, {} removed",
+        "Handling notification group update: {} added, {} removed, {} total",
         notification_group.added_notifications.len(),
-        notification_group.removed_notification_ids.len()
+        notification_group.removed_notification_ids.len(),
+        notification_group.total_count
     );
+
+    // Notifications sent by older versions, one per message.
+    for notification_id in &notification_group.removed_notification_ids {
+        (notifier.withdraw)(&notification_id.to_string());
+    }
 
     // The update of a notification group follows the `updateNewChat` of its
     // chat, so this only misses if that update was lost.
@@ -264,86 +390,108 @@ fn handle_notification_group(
         return;
     };
 
-    for notification in notification_group.added_notifications {
-        let notification_id = notification.id.to_string();
+    let client_id = session.client_().id();
+    let id = chat_notification_id(client_id, chat.id());
 
-        let Some((title, body)) = notification_text(&chat, notification.r#type) else {
-            continue;
-        };
-        let notification = gio::Notification::new(&title);
-        notification.set_body(Some(&body));
-        notification.set_default_action_and_target_value(
-            "app.select-chat",
-            Some(&(session.client_().id(), chat.id()).to_variant()),
+    if notification_group.total_count == 0 {
+        log::debug!("Notification {id}: withdrawing");
+        notifier.withdraw(&id);
+        return;
+    }
+
+    // Only removals: the shown notification stays until the group is empty.
+    let Some(latest) = notification_group.added_notifications.into_iter().last() else {
+        return;
+    };
+    let message_id = match &latest.r#type {
+        tdlib::enums::NotificationType::NewMessage(data) => Some(data.message.id),
+        _ => None,
+    };
+    let Some((title, body)) = notification_text(&chat, latest.r#type) else {
+        return;
+    };
+    let title = if notification_group.total_count > 1 {
+        format!("{title} ({})", notification_group.total_count)
+    } else {
+        title
+    };
+
+    let notification = gio::Notification::new(&title);
+    notification.set_body(Some(&body));
+    let chat_target = (client_id, chat.id()).to_variant();
+    notification.set_default_action_and_target_value("app.select-chat", Some(&chat_target));
+    if let Some(message_id) = message_id {
+        notification.add_button_with_target_value(
+            &gettext("Mark as Read"),
+            "app.mark-chat-read",
+            Some(&(client_id, chat.id(), message_id).to_variant()),
         );
+    }
+    notification.add_button_with_target_value(
+        &gettext("Open"),
+        "app.select-chat",
+        Some(&chat_target),
+    );
 
-        let Some(avatar) = chat.avatar() else {
-            log::debug!("Notification {notification_id}: sending without icon");
-            send(&notification_id, &notification);
-            continue;
-        };
+    let Some(avatar) = chat.avatar() else {
+        log::debug!("Notification {id}: sending without icon");
+        notifier.show(&id, &notification);
+        return;
+    };
 
-        let avatar_file = avatar.0;
-        let is_downloaded = avatar_file.local.is_downloading_completed;
-        if is_downloaded {
-            if let Some(texture) = texture_loader::cached(&avatar_file.local.path) {
-                notification.set_icon(&texture);
-                log::debug!("Notification {notification_id}: sending with cached avatar");
-                send(&notification_id, &notification);
-                continue;
+    let avatar_file = avatar.0;
+    let is_downloaded = avatar_file.local.is_downloading_completed;
+    if is_downloaded {
+        if let Some(texture) = texture_loader::cached(&avatar_file.local.path) {
+            notification.set_icon(&texture);
+            log::debug!("Notification {id}: sending with cached avatar");
+            notifier.show(&id, &notification);
+            return;
+        }
+    }
+
+    // The avatar is downloaded or decoded off the main thread, and the
+    // notification is sent again with it.
+    log::debug!(
+        "Notification {id}: sending without icon, loading {}",
+        avatar_file.id
+    );
+    notifier.show(&id, &notification);
+
+    let notifier = notifier.clone();
+    utils::spawn(clone!(
+        #[weak]
+        session,
+        async move {
+            let path = if is_downloaded {
+                avatar_file.local.path
+            } else {
+                match session.download_file(avatar_file.id).await {
+                    Ok(file) => file.local.path,
+                    Err(e) => {
+                        log::warn!("Failed to download an avatar: {e:?}");
+                        return;
+                    }
+                }
+            };
+            match texture_loader::load(&path).await {
+                Ok(texture) => {
+                    notification.set_icon(&texture);
+                    log::debug!("Notification {id}: re-sending with avatar");
+                    notifier.update(&id, &notification);
+                }
+                Err(e) => log::warn!("Failed to load an avatar: {e}"),
             }
         }
-
-        // The avatar is downloaded or decoded off the main thread, and the
-        // notification is sent again with it.
-        log::debug!(
-            "Notification {notification_id}: sending without icon, loading {}",
-            avatar_file.id
-        );
-        send(&notification_id, &notification);
-
-        let send = send.clone();
-        utils::spawn(clone!(
-            #[weak]
-            session,
-            async move {
-                let path = if is_downloaded {
-                    avatar_file.local.path
-                } else {
-                    match session.download_file(avatar_file.id).await {
-                        Ok(file) => file.local.path,
-                        Err(e) => {
-                            log::warn!("Failed to download an avatar: {e:?}");
-                            return;
-                        }
-                    }
-                };
-                match texture_loader::load(&path).await {
-                    Ok(texture) => {
-                        notification.set_icon(&texture);
-                        log::debug!("Notification {notification_id}: re-sending with avatar");
-                        send(&notification_id, &notification);
-                    }
-                    Err(e) => log::warn!("Failed to load an avatar: {e}"),
-                }
-            }
-        ));
-    }
-
-    for notification_id in notification_group.removed_notification_ids {
-        log::debug!("Notification {notification_id}: withdrawing");
-        withdraw(&notification_id.to_string());
-    }
+    ));
 }
 
 /// Checks of the notifications (5418fc72) that need GTK, see `ui::tests`.
 #[cfg(test)]
 pub(crate) fn gtk_check() {
-    use std::cell::RefCell;
-
     use crate::model::test_support::*;
 
-    eprintln!("notifications are sent at once");
+    eprintln!("notifications: one per chat, sent at once");
 
     isolated(|| {
         let session = session();
@@ -378,20 +526,41 @@ pub(crate) fn gtk_check() {
                 },
             ),
         };
-        let group = |chat: &model::Chat, added, removed| tdlib::types::UpdateNotificationGroup {
-            notification_group_id: 1,
-            r#type: tdlib::enums::NotificationGroupType::Messages,
-            chat_id: chat.id(),
-            notification_settings_chat_id: chat.id(),
-            notification_sound_id: 0,
-            total_count: 1,
-            added_notifications: added,
-            removed_notification_ids: removed,
+        let group = |chat: &model::Chat, total_count, added, removed| {
+            tdlib::types::UpdateNotificationGroup {
+                notification_group_id: 1,
+                r#type: tdlib::enums::NotificationGroupType::Messages,
+                chat_id: chat.id(),
+                notification_settings_chat_id: chat.id(),
+                notification_sound_id: 0,
+                total_count,
+                added_notifications: added,
+                removed_notification_ids: removed,
+            }
         };
 
         assert_eq!(
             notification_text(&alice, new_message(&alice, 1, "hi").r#type),
             Some(("Alice".to_owned(), "hi".to_owned()))
+        );
+
+        // Long posts are cut to their first paragraph.
+        assert_eq!(notification_excerpt("hi"), "hi");
+        assert_eq!(notification_excerpt("\n first \n\n second\nthird"), "first…");
+        let long = "word ".repeat(137);
+        let excerpt = notification_excerpt(&long);
+        assert!(excerpt.ends_with("word…"), "{excerpt}");
+        assert!(excerpt.chars().count() <= NOTIFICATION_EXCERPT_MAX_CHARS + 1);
+        assert_eq!(
+            notification_excerpt(&"x".repeat(300)).chars().count(),
+            NOTIFICATION_EXCERPT_MAX_CHARS + 1
+        );
+        assert_eq!(
+            notification_text(
+                &alice,
+                new_message(&alice, 1, "Title\n\nA long post").r#type
+            ),
+            Some(("Alice".to_owned(), "Title…".to_owned()))
         );
         assert_eq!(
             notification_text(
@@ -404,27 +573,55 @@ pub(crate) fn gtk_check() {
         );
 
         let sent = Rc::new(RefCell::new(Vec::<String>::new()));
-        let withdrawn = RefCell::new(Vec::<String>::new());
-        let send: SendNotification = {
-            let sent = sent.clone();
-            Rc::new(move |id, _| sent.borrow_mut().push(id.to_owned()))
-        };
+        let withdrawn = Rc::new(RefCell::new(Vec::<String>::new()));
+        let notifier = Rc::new(Notifier::new(
+            clone!(
+                #[strong]
+                sent,
+                move |id, _| sent.borrow_mut().push(id.to_owned())
+            ),
+            clone!(
+                #[strong]
+                withdrawn,
+                move |id| withdrawn.borrow_mut().push(id.to_owned())
+            ),
+        ));
+
+        let client_id = session.client_().id();
+        let alice_id = chat_notification_id(client_id, alice.id());
+        let bob_id = chat_notification_id(client_id, bob.id());
 
         // A chat without a photo, and a chat whose photo is still to be
         // downloaded: both are sent right away, not after the download.
+        // A second message of a chat replaces its notification.
         handle_notification_group(
-            group(&alice, vec![new_message(&alice, 1, "hi")], vec![]),
+            group(&alice, 1, vec![new_message(&alice, 1, "hi")], vec![]),
             &session,
-            send.clone(),
-            &|id| withdrawn.borrow_mut().push(id.to_owned()),
+            &notifier,
         );
         handle_notification_group(
-            group(&bob, vec![new_message(&bob, 2, "yo")], vec![1]),
+            group(
+                &alice,
+                2,
+                vec![new_message(&alice, 2, "a"), new_message(&alice, 3, "b")],
+                vec![],
+            ),
             &session,
-            send,
-            &|id| withdrawn.borrow_mut().push(id.to_owned()),
+            &notifier,
         );
-        assert_eq!(*sent.borrow(), ["1", "2"]);
-        assert_eq!(*withdrawn.borrow(), ["1"]);
+        handle_notification_group(
+            group(&bob, 1, vec![new_message(&bob, 4, "yo")], vec![137]),
+            &session,
+            &notifier,
+        );
+        assert_eq!(*sent.borrow(), [alice_id.clone(), alice_id.clone(), bob_id]);
+        assert_eq!(*withdrawn.borrow(), ["137"]);
+
+        // Only removals keep the notification, an empty group withdraws it.
+        handle_notification_group(group(&alice, 1, vec![], vec![2]), &session, &notifier);
+        assert_eq!(*withdrawn.borrow(), ["137", "2"]);
+        handle_notification_group(group(&alice, 0, vec![], vec![3]), &session, &notifier);
+        assert_eq!(*withdrawn.borrow(), ["137", "2", "3", alice_id.as_str()]);
+        assert_eq!(sent.borrow().len(), 3);
     });
 }
