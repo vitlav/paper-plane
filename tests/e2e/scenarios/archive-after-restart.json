@@ -1,0 +1,12 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "chats": [
+    {
+      "with": { "id": 1001, "name": "Alice Example" },
+      "messages": [
+        { "id": 1, "text": "Alice first, edited", "ago": 3600, "edited": true }
+      ]
+    }
+  ]
+}

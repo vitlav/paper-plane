@@ -77,10 +77,23 @@ class App:
         schemas = pathlib.Path(args.app).resolve().parent.parent / "share/glib-2.0/schemas"
         if (schemas / "gschemas.compiled").exists():
             env.setdefault("GSETTINGS_SCHEMA_DIR", str(schemas))
+        self.env = env
         self.stderr_path = self.root / "app.log"
         self.stderr = open(self.stderr_path, "w")
         self.process = subprocess.Popen(
             [args.app], env=env, stdout=self.stderr, stderr=subprocess.STDOUT
+        )
+
+    def restart(self, scenario):
+        """Starts the application again with the same profile, after it
+        quit, with TDLib playing `scenario` (what the server has by then)."""
+        if self.process.poll() is None:
+            raise Failure("the application is still running")
+        self.env["FAKE_TDJSON_SCENARIO"] = str(scenario)
+        self.stderr.write("\n=== restart\n")
+        self.stderr.flush()
+        self.process = subprocess.Popen(
+            [self.args.app], env=self.env, stdout=self.stderr, stderr=subprocess.STDOUT
         )
 
     # --- driving -----------------------------------------------------------
@@ -122,13 +135,15 @@ class App:
         path.unlink(missing_ok=True)
         self.action("auto-state")
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
-        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": []}
+        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": [], "archive": {}}
         for line in text.splitlines():
             fields = line.split("\t")
             if fields[0] == "message":
                 state["messages"].append((int(fields[1]), fields[2]))
             elif fields[0] in ("reactions", "can-edit"):
                 state[fields[0]][int(fields[1])] = fields[2]
+            elif fields[0] == "archive":
+                state["archive"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "reply":
                 state["reply"].append(fields[1])
             elif fields[0] == "search":
@@ -983,6 +998,89 @@ def test_profile_shared_media_jumps_to_the_message(app):
     app.assert_all_requests_supported()
 
 
+def edit_history(app, message_id):
+    """The (text, time) of the versions that the edit history dialog of a
+    shown message lists."""
+    path = app.out / "edit-history.txt"
+    path.unlink(missing_ok=True)
+    app.action("auto-edit-history", f"int64 {message_id}")
+    text = app.wait_for("edit-history.txt", lambda: path.exists() and path.read_text(), 10)
+    return [tuple(line.split("\t", 1)) for line in text.splitlines()]
+
+
+def open_archive_chat(app, count):
+    app.wait_until_logged_in()
+    # The setting lives in memory (GSETTINGS_BACKEND=memory), so it is set
+    # again after every start, before the history is loaded.
+    app.action("auto-set-boolean", "('keep-deleted-messages', true)")
+    app.open_chat(1001)
+    return app.wait_for(
+        "the history of Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001"
+        and len(s["messages"]) >= count
+        and s,
+    )
+
+
+def test_deleted_and_edited_messages_are_kept(app):
+    """With keep-deleted-messages on, a message deleted by the other side
+    stays in the chat, marked as deleted, an edited one keeps its earlier
+    version, and both survive a restart; what the user deletes is gone."""
+    open_archive_chat(app, 3)
+
+    # Alice edits her first message.
+    app.action("auto-send-text", "'edit please'")
+    state = app.wait_for(
+        "the edit of message 1",
+        lambda: (s := app.state())["archive"].get(1, ("", ""))[1] == "edited" and s,
+    )
+    assert (1, "Alice first, edited") in state["messages"], state["messages"]
+
+    # Alice deletes her third message: it stays, marked as deleted.
+    app.action("auto-send-text", "'delete please'")
+    state = app.wait_for(
+        "message 3 marked as deleted",
+        lambda: (s := app.state())["archive"].get(3, ("", ""))[0] == "deleted" and s,
+    )
+    assert (3, "Alice third") in state["messages"], state["messages"]
+    assert state["deleted-rows"] == ["1"], state.get("deleted-rows")
+    assert app.requests("deleteMessages") == [], "the app deleted something itself"
+    # Before the edit history dialog, which would still fade out in it
+    app.screenshot("deleted-and-edited")
+
+    versions = app.wait_for(
+        "both versions in the edit history",
+        lambda: (v := edit_history(app, 1)) and len(v) == 2 and v,
+    )
+    assert [text for text, _ in versions] == ["Alice first", "Alice first, edited"], versions
+    assert versions[1][1].startswith("Current version"), versions
+
+    # What the user deletes is removed, as without the archive.
+    select(app, 2)
+    app.action("auto-delete-selected", "false")
+    app.wait_for(
+        "message 2 removed",
+        lambda: 2 not in [id_ for id_, _ in app.state()["messages"]],
+    )
+    assert app.requests("deleteMessages")[0]["request"]["message_ids"] == [2]
+
+    # After a restart, the server has neither message 2 nor 3; the archive
+    # still shows 3 as deleted, and the earlier version of 1.
+    app.quit()
+    app.restart(SCENARIOS / "archive-after-restart.json")
+    state = open_archive_chat(app, 2)
+    ids = [id_ for id_, _ in state["messages"]]
+    assert 3 in ids and 2 not in ids, state["messages"]
+    assert state["archive"][3][0] == "deleted", state["archive"]
+    assert state["archive"][1] == ("-", "edited"), state["archive"]
+    app.screenshot("after-restart")
+    versions = edit_history(app, 1)
+    assert [text for text, _ in versions] == ["Alice first", "Alice first, edited"], versions
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
@@ -1004,6 +1102,7 @@ TESTS = [
     ("selection-delete", "selection.json", test_selection_delete),
     ("selection-forward", "selection.json", test_selection_forward),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
+    ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
 ]
 
 
