@@ -54,6 +54,18 @@ template $PaplChatActionBar  {
     };
   }
 
+  Revealer reply_keyboard_revealer {
+    child: ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
+      max-content-height: 240;
+
+      child: $PaplReplyKeyboard reply_keyboard {
+        styles ["toolbar"]
+      };
+    };
+  }
+
   Stack action_bar_stack {
     StackPage {
         name: "entry";
@@ -72,6 +84,16 @@ template $PaplChatActionBar  {
             placeholder-text: _("Message");
             hexpand: true;
             chat: bind template.chat;
+          }
+
+          ToggleButton reply_keyboard_button {
+            styles ["circular"]
+
+            valign: end;
+            visible: false;
+            icon-name: "input-keyboard-symbolic";
+            tooltip-text: _("Bot Keyboard");
+            active: bind reply_keyboard_revealer.reveal-child bidirectional;
           }
 
           Button send_message_button {

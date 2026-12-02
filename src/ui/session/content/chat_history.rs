@@ -111,6 +111,14 @@ mod imp {
                 },
             );
             klass.install_action(
+                "chat-history.insert-text",
+                Some(glib::VariantTy::STRING),
+                move |widget, _, variant| {
+                    let text: String = variant.and_then(|v| v.get()).unwrap();
+                    widget.imp().chat_action_bar.set_composer_text(&text);
+                },
+            );
+            klass.install_action(
                 "chat-history.edit",
                 Some(glib::VariantTy::INT64),
                 move |widget, _, variant| {

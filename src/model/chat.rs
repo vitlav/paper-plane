@@ -143,6 +143,12 @@ mod imp {
         pub(super) permissions: RefCell<model::BoxedChatPermissions>,
         #[property(get)]
         pub(super) available_reactions: RefCell<model::BoxedChatAvailableReactions>,
+        /// The message whose reply keyboard (or reply request) the composer
+        /// shows. Only loaded once `load_reply_markup_message` asks for it.
+        #[property(get)]
+        pub(super) reply_markup_message: RefCell<Option<model::Message>>,
+        /// The id of the message with the reply keyboard, or 0.
+        pub(super) reply_markup_message_id: Cell<MessageId>,
     }
 
     #[glib::object_subclass]
@@ -233,6 +239,8 @@ impl Chat {
             .replace(model::BoxedChatAvailableReactions(
                 td_chat.available_reactions,
             ));
+        imp.reply_markup_message_id
+            .set(td_chat.reply_markup_message_id);
 
         obj
     }
@@ -271,6 +279,12 @@ impl Chat {
                 model::BoxedChatAvailableReactions(update.available_reactions),
             ),
             ChatPhoto(update) => self.set_avatar(update.photo.map(Into::into)),
+            ChatReplyMarkup(update) => {
+                let message = update
+                    .reply_markup_message
+                    .map(|message| self.insert_message(message));
+                self.set_reply_markup_message(message);
+            }
             ChatReadInbox(update) => {
                 self.set_last_read_inbox_message_id(update.last_read_inbox_message_id);
                 self.set_unread_count(update.unread_count);
@@ -487,6 +501,34 @@ impl Chat {
         }
         self.imp().permissions.replace(permissions);
         self.notify_permissions();
+    }
+
+    fn set_reply_markup_message(&self, message: Option<model::Message>) {
+        let imp = self.imp();
+        imp.reply_markup_message_id
+            .set(message.as_ref().map(|m| m.id()).unwrap_or_default());
+        if *imp.reply_markup_message.borrow() == message {
+            return;
+        }
+        imp.reply_markup_message.replace(message);
+        self.notify_reply_markup_message();
+    }
+
+    /// Loads the message with the reply keyboard of the chat, which the chat
+    /// only knows by id until an update brings it.
+    pub(crate) async fn load_reply_markup_message(&self) {
+        let id = self.imp().reply_markup_message_id.get();
+        if id == 0 || self.reply_markup_message().is_some() {
+            return;
+        }
+        match self.fetch_message(id).await {
+            // The keyboard may have changed while loading.
+            Ok(message) if self.imp().reply_markup_message_id.get() == id => {
+                self.set_reply_markup_message(Some(message));
+            }
+            Ok(_) => {}
+            Err(e) => log::warn!("Error loading the message with the reply keyboard: {e:?}"),
+        }
     }
 
     fn set_available_reactions(&self, available_reactions: model::BoxedChatAvailableReactions) {

@@ -12,6 +12,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
 
+use super::bot_keyboard;
+use super::bot_keyboard::ReplyKeyboard;
 use crate::expressions;
 use crate::i18n::gettext_f;
 use crate::model;
@@ -53,6 +55,18 @@ mod imp {
         pub(super) basic_group_signal_group: OnceCell<glib::SignalGroup>,
         pub(super) supergroup_signal_group: OnceCell<glib::SignalGroup>,
         pub(super) bindings: RefCell<Vec<gtk::ExpressionWatch>>,
+        /// The message whose one-time keyboard the user used (or hid), so
+        /// that it is not shown again.
+        pub(super) used_keyboard_message_id: Cell<MessageId>,
+        /// The message whose reply request was honoured already, so that
+        /// cancelling the reply does not bring it back.
+        pub(super) forced_reply_message_id: Cell<MessageId>,
+        #[template_child]
+        pub(super) reply_keyboard_revealer: TemplateChild<gtk::Revealer>,
+        #[template_child]
+        pub(super) reply_keyboard: TemplateChild<ReplyKeyboard>,
+        #[template_child]
+        pub(super) reply_keyboard_button: TemplateChild<gtk::ToggleButton>,
         #[template_child]
         pub(super) top_bar_revealer: TemplateChild<gtk::Revealer>,
         #[template_child]
@@ -82,6 +96,7 @@ mod imp {
         type ParentType = gtk::Widget;
 
         fn class_init(klass: &mut Self::Class) {
+            ReplyKeyboard::ensure_type();
             klass.bind_template();
 
             klass.install_action(
@@ -254,11 +269,18 @@ mod imp {
                 }
             ));
 
+            self.reply_keyboard.connect_activated(clone!(
+                #[weak]
+                obj,
+                move |button| obj.activate_reply_keyboard_button(button)
+            ));
+
             obj.create_signal_groups();
         }
 
         fn dispose(&self) {
             self.top_bar_revealer.unparent();
+            self.reply_keyboard_revealer.unparent();
             self.action_bar_stack.unparent();
             if let Some(emoji_chooser) = self.emoji_chooser.take() {
                 emoji_chooser.unparent();
@@ -297,6 +319,16 @@ impl ChatActionBar {
                 self,
                 move |_, _| {
                     obj.update_stack_page();
+                }
+            ),
+        );
+        chat_signal_group.connect_notify_local(
+            Some("reply-markup-message"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| {
+                    obj.update_reply_keyboard();
                 }
             ),
         );
@@ -826,7 +858,157 @@ impl ChatActionBar {
         self.update_stack_page();
         self.update_signal_groups();
 
+        imp.used_keyboard_message_id.set(0);
+        imp.forced_reply_message_id.set(0);
+        drop(bindings);
+        self.update_reply_keyboard();
+        if let Some(chat) = chat {
+            utils::spawn(clone!(
+                #[weak]
+                chat,
+                async move {
+                    chat.load_reply_markup_message().await;
+                }
+            ));
+        }
+
         self.notify("chat");
+    }
+
+    /// Replaces the text of the composer, e.g. with an inline query, and
+    /// focuses it.
+    pub(crate) fn set_composer_text(&self, text: &str) {
+        let imp = self.imp();
+        imp.message_entry
+            .set_formatted_text(Some(model::BoxedFormattedText(
+                tdlib::types::FormattedText {
+                    text: text.to_owned(),
+                    entities: Vec::new(),
+                },
+            )));
+        imp.message_entry.grab_focus();
+    }
+
+    /// Shows the reply keyboard of the chat, or handles its reply request.
+    fn update_reply_keyboard(&self) {
+        let imp = self.imp();
+        let message = self.chat().and_then(|chat| chat.reply_markup_message());
+        let markup = message
+            .as_ref()
+            .and_then(model::Message::reply_markup)
+            .map(|markup| markup.0);
+        let message_id = message.as_ref().map(model::Message::id).unwrap_or_default();
+
+        let mut placeholder = String::new();
+        let mut rows = Vec::new();
+        let mut one_time = false;
+        match markup {
+            Some(tdlib::enums::ReplyMarkup::ShowKeyboard(data)) => {
+                placeholder = data.input_field_placeholder;
+                rows = data.rows;
+                one_time = data.one_time;
+            }
+            Some(tdlib::enums::ReplyMarkup::ForceReply(data)) => {
+                placeholder = data.input_field_placeholder;
+                if imp.forced_reply_message_id.replace(message_id) != message_id
+                    && imp.state.get() == ChatActionBarState::Composing
+                {
+                    self.set_state(ChatActionBarState::Replying(message_id));
+                }
+            }
+            _ => {}
+        }
+
+        let has_keyboard = !rows.is_empty();
+        imp.reply_keyboard.set_rows(rows);
+        imp.reply_keyboard_button.set_visible(has_keyboard);
+        imp.reply_keyboard_revealer.set_reveal_child(
+            has_keyboard && !(one_time && imp.used_keyboard_message_id.get() == message_id),
+        );
+
+        imp.message_entry.set_placeholder_text(Some(&if placeholder.is_empty() {
+            gettext("Message")
+        } else {
+            placeholder
+        }));
+    }
+
+    fn activate_reply_keyboard_button(&self, button: tdlib::types::KeyboardButton) {
+        use tdlib::enums::KeyboardButtonType::*;
+
+        let Some(chat) = self.chat() else {
+            return;
+        };
+        let Some(message) = chat.reply_markup_message() else {
+            return;
+        };
+
+        match button.r#type {
+            Text => {
+                let imp = self.imp();
+                if let Some(model::BoxedReplyMarkup(tdlib::enums::ReplyMarkup::ShowKeyboard(data))) =
+                    message.reply_markup()
+                {
+                    if data.one_time {
+                        imp.used_keyboard_message_id.set(message.id());
+                        imp.reply_keyboard_revealer.set_reveal_child(false);
+                    }
+                }
+
+                // In groups, the button text answers the message with the
+                // keyboard, so that a bot asking one member gets the answer
+                // of that member.
+                let reply_to = if matches!(chat.chat_type(), model::ChatType::Private(_)) {
+                    None
+                } else {
+                    Some(message.id())
+                };
+                utils::spawn(clone!(
+                    #[weak(rename_to = obj)]
+                    self,
+                    async move {
+                        obj.send_plain_text(button.text, reply_to).await;
+                    }
+                ));
+            }
+            WebApp(_) => {
+                utils::show_toast(self, gettext("Mini Apps are not supported yet"));
+            }
+            _ => bot_keyboard::show_unsupported(self),
+        }
+    }
+
+    /// Sends `text` as is, without Markdown.
+    async fn send_plain_text(&self, text: String, reply_to: Option<MessageId>) {
+        let Some(chat) = self.chat() else {
+            return;
+        };
+        let Ok(client_id) = chat.client_id() else {
+            return;
+        };
+        let reply_to = reply_to.map(|message_id| {
+            tdlib::enums::InputMessageReplyTo::Message(tdlib::types::InputMessageReplyToMessage {
+                message_id,
+                quote: None,
+                checklist_task_id: 0,
+                poll_option_id: String::new(),
+            })
+        });
+        let content =
+            tdlib::enums::InputMessageContent::InputMessageText(tdlib::types::InputMessageText {
+                text: tdlib::types::FormattedText {
+                    text,
+                    entities: Vec::new(),
+                },
+                link_preview_options: None,
+                clear_draft: false,
+            });
+        if let Err(e) =
+            tdlib::functions::send_message(chat.id(), None, reply_to, None, content, client_id)
+                .await
+        {
+            log::warn!("Error sending the text of a keyboard button: {e:?}");
+        }
     }
 
     pub(crate) fn reply_to_message_id(&self, id: MessageId) {
@@ -986,7 +1168,7 @@ pub(crate) fn gtk_check() {
         let without_draft = add_private_chat(&session, 42, 42, "Alice");
 
         let bar: ChatActionBar = glib::Object::new();
-        let text = |bar: &ChatActionBar| {
+        let entry_text = |bar: &ChatActionBar| {
             bar.imp()
                 .message_entry
                 .formatted_text()
@@ -995,10 +1177,10 @@ pub(crate) fn gtk_check() {
         };
 
         bar.set_property("chat", &with_draft);
-        assert_eq!(text(&bar), "half-written message");
+        assert_eq!(entry_text(&bar), "half-written message");
 
         bar.set_property("chat", &without_draft);
-        assert_eq!(text(&bar), "");
+        assert_eq!(entry_text(&bar), "");
 
         // Nobody writes to the Replies chat: it has a mute button instead of
         // the composer (#467).
@@ -1026,6 +1208,103 @@ pub(crate) fn gtk_check() {
         assert_eq!(
             mute_label(&bar).as_deref(),
             Some(gettext("Unmute").as_str())
+        );
+
+        eprintln!("reply keyboards of bots in the composer");
+        let imp = bar.imp();
+        bar.set_property("chat", &without_draft);
+        let set_markup = |id: MessageId, markup: Option<tdlib::enums::ReplyMarkup>| {
+            let reply_markup_message = markup.map(|markup| {
+                let mut message = message(42, id, DAY, 0, text("keyboard"));
+                message.reply_markup = Some(markup);
+                message
+            });
+            session.handle_update(tdlib::enums::Update::ChatReplyMarkup(
+                tdlib::types::UpdateChatReplyMarkup {
+                    chat_id: 42,
+                    reply_markup_message,
+                },
+            ));
+        };
+        let keyboard_button = |text: &str, r#type| tdlib::types::KeyboardButton {
+            text: text.to_owned(),
+            icon_custom_emoji_id: 0,
+            style: tdlib::enums::ButtonStyle::Default,
+            r#type,
+        };
+        let show_keyboard = |one_time| {
+            tdlib::enums::ReplyMarkup::ShowKeyboard(tdlib::types::ReplyMarkupShowKeyboard {
+                rows: vec![vec![
+                    keyboard_button("137", tdlib::enums::KeyboardButtonType::Text),
+                    keyboard_button("Where", tdlib::enums::KeyboardButtonType::RequestLocation),
+                ]],
+                is_persistent: false,
+                resize_keyboard: true,
+                one_time,
+                is_personal: false,
+                input_field_placeholder: "Pick a number".to_owned(),
+            })
+        };
+        let first_button = |bar: &ChatActionBar| {
+            bar.imp()
+                .reply_keyboard
+                .first_child()
+                .and_then(|row| row.first_child())
+                .and_downcast::<gtk::Button>()
+                .unwrap()
+        };
+
+        assert!(!imp.reply_keyboard_button.is_visible());
+        set_markup(10, Some(show_keyboard(false)));
+        assert!(imp.reply_keyboard_button.is_visible());
+        assert!(imp.reply_keyboard_revealer.reveals_child());
+        assert_eq!(
+            imp.message_entry.placeholder_text().as_deref(),
+            Some("Pick a number")
+        );
+        // A persistent keyboard stays after use.
+        first_button(&bar).emit_clicked();
+        assert!(imp.reply_keyboard_revealer.reveals_child());
+
+        // A one-time keyboard hides after use, and stays hidden.
+        set_markup(11, Some(show_keyboard(true)));
+        first_button(&bar).emit_clicked();
+        assert!(!imp.reply_keyboard_revealer.reveals_child());
+        assert!(imp.reply_keyboard_button.is_visible(), "can be shown again");
+        set_markup(11, Some(show_keyboard(true)));
+        assert!(!imp.reply_keyboard_revealer.reveals_child());
+
+        // A reply request starts a reply to its message, once.
+        set_markup(
+            12,
+            Some(tdlib::enums::ReplyMarkup::ForceReply(
+                tdlib::types::ReplyMarkupForceReply {
+                    is_personal: false,
+                    input_field_placeholder: String::new(),
+                },
+            )),
+        );
+        assert!(!imp.reply_keyboard_button.is_visible());
+        assert_eq!(imp.state.get(), ChatActionBarState::Replying(12));
+        bar.cancel_action();
+        set_markup(
+            12,
+            Some(tdlib::enums::ReplyMarkup::ForceReply(
+                tdlib::types::ReplyMarkupForceReply {
+                    is_personal: false,
+                    input_field_placeholder: String::new(),
+                },
+            )),
+        );
+        assert_eq!(imp.state.get(), ChatActionBarState::Composing);
+
+        // Removing the keyboard restores the composer.
+        set_markup(13, None);
+        assert!(!imp.reply_keyboard_button.is_visible());
+        assert!(!imp.reply_keyboard_revealer.reveals_child());
+        assert_eq!(
+            imp.message_entry.placeholder_text().as_deref(),
+            Some(gettext("Message").as_str())
         );
     });
 }

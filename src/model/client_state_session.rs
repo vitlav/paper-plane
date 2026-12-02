@@ -425,6 +425,11 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            ChatReplyMarkup(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
             ChatPhoto(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)
