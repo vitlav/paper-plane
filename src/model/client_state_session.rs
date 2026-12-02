@@ -2,6 +2,8 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::path::PathBuf;
 
 use glib::clone;
 use glib::prelude::*;
@@ -53,6 +55,9 @@ mod imp {
         pub(super) message_archive: OnceCell<model::MessageArchive>,
         /// Keeps the `message_archive` in sync with its settings.
         pub(super) archive_settings: OnceCell<gtk::gio::Settings>,
+        /// The bots whose Mini Apps open without the warning about third
+        /// parties (`updateTrustedMiniAppBots`).
+        pub(super) trusted_mini_app_bots: RefCell<HashSet<i64>>,
     }
 
     #[glib::object_subclass]
@@ -195,6 +200,24 @@ impl ClientStateSession {
             archive
         })
         .clone()
+    }
+
+    /// Whether Telegram vouches for the Mini Apps of the bot.
+    pub(crate) fn is_trusted_mini_app_bot(&self, bot_user_id: UserId) -> bool {
+        self.imp()
+            .trusted_mini_app_bots
+            .borrow()
+            .contains(&bot_user_id)
+    }
+
+    /// The directory of the data the Mini Apps of a bot keep (cookies, local
+    /// storage, cache). It is in the database directory of the session, so
+    /// logging out removes it.
+    pub(crate) fn mini_app_dir(&self, bot_user_id: UserId) -> PathBuf {
+        utils::data_dir()
+            .join(&self.client_().database_info().0.directory_base_name)
+            .join("mini-apps")
+            .join(bot_user_id.to_string())
     }
 
     /// Returns the `model::Chat` of the specified id, if present.
@@ -473,6 +496,16 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            TrustedMiniAppBots(data) => {
+                self.imp()
+                    .trusted_mini_app_bots
+                    .replace(data.bot_user_ids.into_iter().collect());
+            }
+            ChatReplyMarkup(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
             ChatPhoto(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)
@@ -679,6 +712,12 @@ impl ClientStateSession {
             }
             UserStatus(data) => {
                 self.user(data.user_id).update_status(data.status);
+            }
+            UserFullInfo(data) => {
+                let user = self.imp().users.borrow().get(&data.user_id).cloned();
+                if let Some(user) = user {
+                    user.update_full_info(data.user_full_info);
+                }
             }
             _ => {}
         }

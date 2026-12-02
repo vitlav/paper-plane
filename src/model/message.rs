@@ -94,6 +94,9 @@ mod imp {
         pub(super) content: RefCell<model::BoxedMessageContent>,
         #[property(get)]
         pub(super) is_edited: Cell<bool>,
+        /// The keyboard or the reply request a bot attached to the message.
+        #[property(get, nullable)]
+        pub(super) reply_markup: RefCell<Option<model::BoxedReplyMarkup>>,
         /// The id of the media album this message belongs to, or 0 if it
         /// doesn't belong to one.
         #[property(get, set, construct_only)]
@@ -102,6 +105,9 @@ mod imp {
         /// chat isn't a forum.
         #[property(get, set, construct_only)]
         pub(super) topic_id: OnceCell<i32>,
+        /// The inline bot through which the message was sent, or 0.
+        #[property(get, set, construct_only)]
+        pub(super) via_bot_user_id: OnceCell<i64>,
         /// The media album displayed by the row of this message.
         ///
         /// This is only set on the *representative* of a media album, which
@@ -189,6 +195,7 @@ impl Message {
             )
             .property("media-album-id", td_message.media_album_id)
             .property("topic-id", forum_topic_id(td_message.topic_id.as_ref()))
+            .property("via-bot-user-id", td_message.via_bot_user_id)
             .build();
 
         let imp = obj.imp();
@@ -202,6 +209,8 @@ impl Message {
         imp.content
             .replace(model::BoxedMessageContent(td_message.content));
         imp.is_edited.set(td_message.edit_date > 0);
+        imp.reply_markup
+            .replace(td_message.reply_markup.map(model::BoxedReplyMarkup));
 
         obj
     }
@@ -291,7 +300,10 @@ impl Message {
                 let new_content = model::BoxedMessageContent(data.new_content);
                 self.set_content(new_content);
             }
-            MessageEdited(data) => self.set_is_edited(data.edit_date > 0),
+            MessageEdited(data) => {
+                self.set_is_edited(data.edit_date > 0);
+                self.set_reply_markup(data.reply_markup.map(model::BoxedReplyMarkup));
+            }
             MessageInteractionInfo(data) => self.interaction_info().update(data.interaction_info),
             _ => {}
         }
@@ -402,6 +414,80 @@ impl Message {
             .message_archive()
             .versions(chat.id(), self.id())
             .await
+    }
+
+    fn set_reply_markup(&self, reply_markup: Option<model::BoxedReplyMarkup>) {
+        if self.reply_markup() == reply_markup {
+            return;
+        }
+        self.imp().reply_markup.replace(reply_markup);
+        self.notify_reply_markup();
+    }
+
+    /// The rows of the inline keyboard of the message, if it has one.
+    pub(crate) fn inline_keyboard(&self) -> Option<Vec<Vec<tdlib::types::InlineKeyboardButton>>> {
+        match self.reply_markup()?.0 {
+            tdlib::enums::ReplyMarkup::InlineKeyboard(data) if !data.rows.is_empty() => {
+                Some(data.rows)
+            }
+            _ => None,
+        }
+    }
+
+    /// The bot that handles the buttons of the message: the bot the message
+    /// was sent via, or else its sender.
+    pub(crate) fn bot_user(&self) -> Option<model::User> {
+        match self.via_bot_user_id() {
+            0 => self.sender().as_user().cloned(),
+            id => Some(self.chat_().session_().user(id)),
+        }
+    }
+
+    /// Sends the callback query of an inline button to the bot and returns
+    /// its answer.
+    pub(crate) async fn answer_callback_query(
+        &self,
+        payload: tdlib::enums::CallbackQueryPayload,
+    ) -> Result<tdlib::types::CallbackQueryAnswer, tdlib::types::Error> {
+        let chat = self.chat_();
+        let tdlib::enums::CallbackQueryAnswer::CallbackQueryAnswer(answer) =
+            tdlib::functions::get_callback_query_answer(
+                chat.id(),
+                self.id(),
+                payload,
+                chat.client_id()?,
+            )
+            .await?;
+        Ok(answer)
+    }
+
+    /// What pressing the login button `button_id` of the message does.
+    pub(crate) async fn login_url_info(
+        &self,
+        button_id: i64,
+    ) -> Result<tdlib::enums::LoginUrlInfo, tdlib::types::Error> {
+        let chat = self.chat_();
+        tdlib::functions::get_login_url_info(chat.id(), self.id(), button_id, chat.client_id()?)
+            .await
+    }
+
+    /// The URL that logs the user in to the website of the login button
+    /// `button_id`, after the user agreed.
+    pub(crate) async fn login_url(
+        &self,
+        button_id: i64,
+        allow_write_access: bool,
+    ) -> Result<String, tdlib::types::Error> {
+        let chat = self.chat_();
+        let tdlib::enums::HttpUrl::HttpUrl(url) = tdlib::functions::get_login_url(
+            chat.id(),
+            self.id(),
+            button_id,
+            allow_write_access,
+            chat.client_id()?,
+        )
+        .await?;
+        Ok(url.url)
     }
 
     fn set_is_edited(&self, is_edited: bool) {

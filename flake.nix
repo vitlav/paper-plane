@@ -63,6 +63,7 @@
           rlottie
           sqlite # rusqlite links the system SQLite
           (tdlibFor pkgs)
+          webkitgtk_6_0
         ];
 
       version = "0.1.0-beta.6";

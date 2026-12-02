@@ -224,6 +224,28 @@ messagebubble.outgoing {
   background-color: #ddecff;
 }
 
+/* The inline keyboard of a bot below its message, as wide as the bubble. */
+inlinekeyboard:not(.outgoing):dir(ltr),
+inlinekeyboard.outgoing:dir(rtl) {
+  margin-right: 38px;
+}
+
+inlinekeyboard.outgoing:dir(ltr),
+inlinekeyboard:not(.outgoing):dir(rtl) {
+  margin-left: 38px;
+}
+
+inlinekeyboard button {
+  background-color: alpha(@window_bg_color, 0.8);
+  border-radius: 10px;
+  box-shadow: 0 1px alpha(black, 0.1);
+  min-height: 30px;
+}
+
+inlinekeyboard button:hover {
+  background-color: alpha(@window_bg_color, 0.95);
+}
+
 messagebubble:not(.outgoing):dir(ltr),
 messagebubble.outgoing:dir(rtl) {
   margin-right: 38px;

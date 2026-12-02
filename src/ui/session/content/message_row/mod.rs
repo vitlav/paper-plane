@@ -69,6 +69,7 @@ pub(crate) use self::text::MessageText;
 pub(crate) use self::venue::MessageVenue;
 pub(crate) use self::video::MessageVideo;
 pub(crate) use self::voice::MessageVoiceNote;
+use super::bot_keyboard::InlineKeyboard;
 use crate::model;
 use crate::ui;
 use crate::utils;
@@ -85,6 +86,9 @@ mod imp {
         /// A `model::Message` or `SponsoredMessage`
         pub(super) message: RefCell<Option<glib::Object>>,
         pub(super) content: RefCell<Option<gtk::Widget>>,
+        /// Holds the content and the inline keyboard below it.
+        pub(super) column: gtk::Box,
+        pub(super) inline_keyboard: InlineKeyboard,
         pub(super) avatar: RefCell<Option<ui::Avatar>>,
         /// The signal handler ids of the `can_be_*` properties of the current
         /// message, which are used to update the actions when the properties
@@ -186,6 +190,13 @@ mod imp {
             let obj = self.obj();
             obj.add_css_class("message-row");
             obj.ensure_check();
+
+            self.column.set_orientation(gtk::Orientation::Vertical);
+            self.column.set_spacing(SPACING);
+            self.column.set_hexpand(true);
+            self.column.set_valign(gtk::Align::Start);
+            self.column.append(&self.inline_keyboard);
+            self.column.insert_before(&*obj, gtk::Widget::NONE);
         }
 
         fn dispose(&self) {
@@ -198,6 +209,8 @@ mod imp {
             if let Some(content) = self.content.borrow().as_ref() {
                 content.unparent();
             }
+
+            self.column.unparent();
         }
     }
 
@@ -840,14 +853,21 @@ impl Row {
             false
         };
 
-        let content_ref = self.imp().content.borrow();
-        let content = content_ref.as_ref().unwrap();
-
+        let imp = self.imp();
+        imp.inline_keyboard
+            .set_message(message.downcast_ref::<model::Message>());
+        // Sent via an inline bot: the keyboard follows the outgoing bubble.
         if is_outgoing {
-            content.set_halign(gtk::Align::End);
+            imp.inline_keyboard.add_css_class("outgoing");
         } else {
-            content.set_halign(gtk::Align::Start);
+            imp.inline_keyboard.remove_css_class("outgoing");
         }
+
+        imp.column.set_halign(if is_outgoing {
+            gtk::Align::End
+        } else {
+            gtk::Align::Start
+        });
     }
 
     fn update_specific_content<M, B>(&self, message: &M)
@@ -874,11 +894,10 @@ impl Row {
                 );
 
                 let content = B::new(message);
-                content.set_hexpand(true);
-                content.set_valign(gtk::Align::Start);
 
-                // Insert at the end
-                content.insert_before(self, gtk::Widget::NONE);
+                // Above the inline keyboard
+                let imp = self.imp();
+                content.insert_before(&imp.column, Some(&imp.inline_keyboard));
 
                 *content_ref = Some(content.upcast());
                 drop(content_ref);

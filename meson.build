@@ -20,6 +20,7 @@ dependency('shumate-1.0', version: '>= 1')
 # The archive of deleted and edited messages (rusqlite, not bundled)
 dependency('sqlite3', version: '>= 3.34')
 dependency('tdjson', version: '>= 1.8.65')
+dependency('webkitgtk-6.0', version: '>= 2.44')
 
 glib_compile_resources = find_program('glib-compile-resources', required: true)
 glib_compile_schemas = find_program('glib-compile-schemas', required: true)
