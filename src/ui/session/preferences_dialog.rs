@@ -43,6 +43,12 @@ mod imp {
         pub(super) auto_download_files_max_size_spin: TemplateChild<adw::SpinRow>,
         #[template_child]
         pub(super) cache_size_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) keep_deleted_messages_switch: TemplateChild<gtk::Switch>,
+        #[template_child]
+        pub(super) archive_retention_spin: TemplateChild<adw::SpinRow>,
+        #[template_child]
+        pub(super) archive_size_label: TemplateChild<gtk::Label>,
     }
 
     #[glib::object_subclass]
@@ -59,6 +65,13 @@ mod imp {
                 None,
                 |widget, _, _| async move {
                     widget.clear_cache().await;
+                },
+            );
+            klass.install_action_async(
+                "preferences.clear-archive",
+                None,
+                |widget, _, _| async move {
+                    widget.clear_archive().await;
                 },
             );
         }
@@ -118,6 +131,7 @@ mod imp {
                 obj,
                 async move {
                     obj.calculate_cache_size().await;
+                    obj.calculate_archive_size().await;
                 }
             ));
         }
@@ -283,6 +297,37 @@ impl PreferencesDialog {
             ),
         );
 
+        // The archive of deleted and edited messages
+        settings
+            .bind(
+                "keep-deleted-messages",
+                &*imp.keep_deleted_messages_switch,
+                "active",
+            )
+            .build();
+        imp.archive_retention_spin.set_property(
+            "adjustment",
+            gtk::Adjustment::new(90.0, 0.0, 3650.0, 1.0, 30.0, 0.0),
+        );
+        settings
+            .bind(
+                "message-archive-retention-days",
+                &*imp.archive_retention_spin,
+                "value",
+            )
+            .mapping(|variant, _| {
+                variant
+                    .get::<u32>()
+                    .map(|days| f64::from(days).to_value())
+            })
+            .set_mapping(|value, _| {
+                value
+                    .get::<f64>()
+                    .ok()
+                    .map(|days| (days.round().clamp(0.0, 3650.0) as u32).to_variant())
+            })
+            .build();
+
         // Make the media rows insensitive when auto-downloading is disabled and
         // the maximum size rows also depend on their content type switches.
         {
@@ -364,7 +409,59 @@ impl PreferencesDialog {
         }
     }
 
+    fn message_archive(&self) -> Option<crate::model::MessageArchive> {
+        Some(self.session().model()?.message_archive())
+    }
+
+    async fn calculate_archive_size(&self) {
+        let Some(archive) = self.message_archive() else {
+            return;
+        };
+        let statistics = archive.statistics().await;
+        self.imp()
+            .archive_size_label
+            .set_label(&archive_size_text(statistics));
+    }
+
+    /// Removes everything the archive kept, after a confirmation: it cannot
+    /// be undone.
+    async fn clear_archive(&self) {
+        let dialog = adw::AlertDialog::builder()
+            .heading(gettext("Remove Kept Messages?"))
+            .body(gettext(
+                "The copies of deleted messages and the earlier versions of edited messages will be removed. This cannot be undone.",
+            ))
+            .build();
+        dialog.add_responses(&[("cancel", &gettext("_Cancel")), ("remove", &gettext("_Remove"))]);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+
+        if dialog.choose_future(Some(self)).await != "remove" {
+            return;
+        }
+
+        let Some(archive) = self.message_archive() else {
+            return;
+        };
+        archive.clear().await;
+        self.calculate_archive_size().await;
+        self.add_toast(adw::Toast::new(&gettext("Kept messages removed")));
+    }
+
     pub(crate) fn session(&self) -> &ui::Session {
         self.imp().session.get().unwrap()
     }
+}
+
+/// "N messages, M deleted · size" for the size of the message archive.
+fn archive_size_text(statistics: crate::model::ArchiveStatistics) -> String {
+    utils::freplace(
+        gettext("{messages} messages, {deleted} deleted · {size}"),
+        &[
+            ("messages", &statistics.messages.to_string()),
+            ("deleted", &statistics.deleted_messages.to_string()),
+            ("size", &glib::format_size(statistics.size)),
+        ],
+    )
 }

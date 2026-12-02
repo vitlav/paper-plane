@@ -188,6 +188,11 @@ listview.chat-history > row {
   transition: none;
 }
 
+/* A deleted message kept by the message archive */
+.message-row.deleted-message {
+  opacity: .6;
+}
+
 /* Values for the cairo renderer */
 .fallback {
   background: @view_bg_color;

@@ -108,6 +108,14 @@ mod imp {
         #[property(get)]
         pub(super) album: glib::WeakRef<model::MediaAlbum>,
         pub(super) properties_fetched: Cell<bool>,
+        /// When the message was deleted, in seconds since the epoch, or 0 if
+        /// it was not. Only messages kept by the message archive stay in the
+        /// chat history once deleted.
+        #[property(get)]
+        pub(super) deleted_at: Cell<i64>,
+        /// Whether the message archive keeps this message, so that it can be
+        /// shown after it is deleted.
+        pub(super) is_archived: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -207,7 +215,8 @@ impl Message {
     /// context menu of a message is opened, and fetching them for every
     /// message in the history would be wasteful.
     pub(crate) fn fetch_properties(&self) {
-        if self.imp().properties_fetched.get() {
+        // TDLib does not know deleted messages any more.
+        if self.imp().properties_fetched.get() || self.is_deleted() {
             return;
         }
         self.imp().properties_fetched.set(true);
@@ -274,10 +283,10 @@ impl Message {
         }
     }
 
+    /// Deletes the message. A message that is already deleted, and only
+    /// kept by the message archive, is removed from the archive instead.
     pub(crate) async fn delete(&self, revoke: bool) -> Result<(), tdlib::types::Error> {
-        let chat = self.chat_();
-        tdlib::functions::delete_messages(chat.id(), vec![self.id()], revoke, chat.client_id()?)
-            .await
+        self.chat_().delete_messages(vec![self.id()], revoke).await
     }
 
     /// Adds the reaction to this message, or removes it if the current user
@@ -343,6 +352,42 @@ impl Message {
         );
         self.imp().content.replace(content);
         self.notify_content();
+    }
+
+    /// Whether the message was deleted (see `deleted-at`).
+    pub(crate) fn is_deleted(&self) -> bool {
+        self.deleted_at() != 0
+    }
+
+    /// Marks the message as deleted at `deleted_at`, keeping the first time
+    /// if it is already marked.
+    pub(crate) fn set_deleted_at(&self, deleted_at: i64) {
+        if self.is_deleted() || deleted_at == 0 {
+            return;
+        }
+        self.imp().deleted_at.set(deleted_at);
+        self.notify_deleted_at();
+    }
+
+    pub(crate) fn is_archived(&self) -> bool {
+        self.imp().is_archived.get()
+    }
+
+    pub(crate) fn set_archived(&self, is_archived: bool) {
+        self.imp().is_archived.set(is_archived);
+    }
+
+    /// The versions of the content of this message kept by the message
+    /// archive, from the oldest to the current one.
+    pub(crate) async fn versions(&self) -> Vec<model::MessageVersion> {
+        let chat = self.chat_();
+        let Some(session) = chat.session() else {
+            return Vec::new();
+        };
+        session
+            .message_archive()
+            .versions(chat.id(), self.id())
+            .await
     }
 
     fn set_is_edited(&self, is_edited: bool) {

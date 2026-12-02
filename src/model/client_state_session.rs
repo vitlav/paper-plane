@@ -7,6 +7,7 @@ use glib::clone;
 use glib::prelude::*;
 use glib::subclass::prelude::*;
 use glib::Properties;
+use gtk::gio::prelude::SettingsExt;
 use gtk::glib;
 
 use crate::model;
@@ -49,6 +50,9 @@ mod imp {
         pub(super) channel_chats_notification_settings:
             RefCell<model::BoxedScopeNotificationSettings>,
         pub(super) media_manager: OnceCell<model::MediaManager>,
+        pub(super) message_archive: OnceCell<model::MessageArchive>,
+        /// Keeps the `message_archive` in sync with its settings.
+        pub(super) archive_settings: OnceCell<gtk::gio::Settings>,
     }
 
     #[glib::object_subclass]
@@ -147,6 +151,50 @@ impl ClientStateSession {
         self.imp()
             .media_manager
             .get_or_init(|| model::MediaManager::new(self))
+    }
+
+    /// Returns the archive of the deleted and edited messages of this
+    /// session.
+    ///
+    /// It is kept in the database directory of the session, so that it is
+    /// removed with it when the user logs out. It follows the
+    /// `keep-deleted-messages` setting; without the settings schema (unit
+    /// tests) it is disabled and only lives in memory.
+    pub(crate) fn message_archive(&self) -> model::MessageArchive {
+        let imp = self.imp();
+        imp.message_archive.get_or_init(|| {
+            let settings = gtk::gio::SettingsSchemaSource::default()
+                .and_then(|source| source.lookup(crate::config::APP_ID, true))
+                .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
+
+            let archive = match &settings {
+                Some(_) if !cfg!(test) => model::MessageArchive::open(
+                    utils::data_dir()
+                        .join(self.client_().database_info().0.directory_base_name)
+                        .join("message-archive.sqlite"),
+                ),
+                _ => model::MessageArchive::in_memory(),
+            };
+
+            if let Some(settings) = settings {
+                archive.set_enabled(settings.boolean("keep-deleted-messages"));
+                archive.prune(settings.uint("message-archive-retention-days"));
+                settings.connect_changed(
+                    Some("keep-deleted-messages"),
+                    clone!(
+                        #[weak(rename_to = obj)]
+                        self,
+                        move |settings, key| {
+                            obj.message_archive().set_enabled(settings.boolean(key));
+                        }
+                    ),
+                );
+                let _ = imp.archive_settings.set(settings);
+            }
+
+            archive
+        })
+        .clone()
     }
 
     /// Returns the `model::Chat` of the specified id, if present.

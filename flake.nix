@@ -61,6 +61,7 @@
           libshumate
           libvpx
           rlottie
+          sqlite # rusqlite links the system SQLite
           (tdlibFor pkgs)
         ];
 
