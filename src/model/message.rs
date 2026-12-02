@@ -98,6 +98,10 @@ mod imp {
         /// doesn't belong to one.
         #[property(get, set, construct_only)]
         pub(super) media_album_id: OnceCell<i64>,
+        /// The id of the forum topic this message belongs to, or 0 if the
+        /// chat isn't a forum.
+        #[property(get, set, construct_only)]
+        pub(super) topic_id: OnceCell<i32>,
         /// The media album displayed by the row of this message.
         ///
         /// This is only set on the *representative* of a media album, which
@@ -135,6 +139,15 @@ glib::wrapper! {
     pub(crate) struct Message(ObjectSubclass<imp::Message>);
 }
 
+/// The id of the forum topic of a `MessageTopic`, or 0 if it isn't a topic of
+/// a forum.
+pub(crate) fn forum_topic_id(topic: Option<&tdlib::enums::MessageTopic>) -> i32 {
+    match topic {
+        Some(tdlib::enums::MessageTopic::Forum(topic)) => topic.forum_topic_id,
+        _ => 0,
+    }
+}
+
 impl Message {
     pub(crate) fn new(chat: &model::Chat, td_message: tdlib::types::Message) -> Self {
         let obj: Self = glib::Object::builder()
@@ -167,6 +180,7 @@ impl Message {
                 td_message.reply_to.map(model::BoxedMessageReplyTo),
             )
             .property("media-album-id", td_message.media_album_id)
+            .property("topic-id", forum_topic_id(td_message.topic_id.as_ref()))
             .build();
 
         let imp = obj.imp();

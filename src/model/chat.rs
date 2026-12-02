@@ -143,6 +143,9 @@ mod imp {
         pub(super) permissions: RefCell<model::BoxedChatPermissions>,
         #[property(get)]
         pub(super) available_reactions: RefCell<model::BoxedChatAvailableReactions>,
+        /// The topics of the chat, if it is a forum. They are created when
+        /// they are first needed.
+        pub(super) forum_topics: OnceCell<model::ForumTopicList>,
     }
 
     #[glib::object_subclass]
@@ -302,6 +305,9 @@ impl Chat {
                     drop(messages);
                     for message in deleted_messages {
                         self.emit_by_name::<()>("deleted-message", &[&message]);
+                        if let Some(topics) = imp.forum_topics.get() {
+                            topics.handle_message(&message);
+                        }
                     }
                 }
             }
@@ -330,11 +336,22 @@ impl Chat {
                     self.emit_by_name::<()>("deleted-message", &[&old_message]);
                 }
                 self.emit_by_name::<()>("new-message", &[&message]);
+                if let Some(topics) = imp.forum_topics.get() {
+                    topics.handle_message(&message);
+                }
             }
             NewMessage(data) => {
                 let message = self.insert_message(data.message);
 
                 self.emit_by_name::<()>("new-message", &[&message]);
+                if let Some(topics) = imp.forum_topics.get() {
+                    topics.handle_message(&message);
+                }
+            }
+            ForumTopicInfo(_) | ForumTopic(_) => {
+                if let Some(topics) = imp.forum_topics.get() {
+                    topics.handle_update(update);
+                }
             }
             MessageMentionRead(update) => {
                 self.set_unread_mention_count(update.unread_mention_count)
@@ -371,6 +388,26 @@ impl Chat {
     /// Sets the chat history model that displays this chat.
     pub(crate) fn set_history(&self, history: &model::ChatHistoryModel) {
         self.imp().history.set(Some(history));
+    }
+
+    /// Whether the chat is a forum, whose messages are split into topics.
+    pub(crate) fn is_forum(&self) -> bool {
+        self.chat_type()
+            .supergroup()
+            .is_some_and(|supergroup| supergroup.is_forum())
+    }
+
+    /// The topics of the chat, or `None` if it isn't a forum.
+    pub(crate) fn forum_topics(&self) -> Option<model::ForumTopicList> {
+        if !self.is_forum() {
+            return None;
+        }
+        Some(
+            self.imp()
+                .forum_topics
+                .get_or_init(|| model::ForumTopicList::new(self))
+                .clone(),
+        )
     }
 
     pub(crate) fn is_blocked(&self) -> bool {
@@ -584,7 +621,7 @@ impl Chat {
     /// only while somebody else keeps a strong reference to it (e.g. a `ChatHistoryModel`
     /// or the `last-message` property). If a message with the same id is still alive, it
     /// is returned instead of creating a new one.
-    fn insert_message(&self, td_message: tdlib::types::Message) -> model::Message {
+    pub(crate) fn insert_message(&self, td_message: tdlib::types::Message) -> model::Message {
         let message_id = td_message.id;
         let mut messages = self.imp().messages.borrow_mut();
 
@@ -685,16 +722,31 @@ impl Chat {
     ///
     /// If `offset` is negative, `-offset` messages newer than `from_id` are included in
     /// the result. See `getChatHistory` in the TDLib documentation for more details.
-    pub(crate) async fn get_chat_history(
+    ///
+    /// Only the messages of the forum topic with the id `topic_id` are
+    /// returned, unless it is 0.
+    pub(crate) async fn get_history(
         &self,
+        topic_id: i32,
         from_id: MessageId,
         offset: i32,
         limit: i32,
     ) -> Result<Vec<model::Message>, tdlib::types::Error> {
         let client_id = self.client_id()?;
-        let result =
+        let result = if topic_id == 0 {
             tdlib::functions::get_chat_history(self.id(), from_id, offset, limit, false, client_id)
-                .await;
+                .await
+        } else {
+            tdlib::functions::get_forum_topic_history(
+                self.id(),
+                topic_id,
+                from_id,
+                offset,
+                limit,
+                client_id,
+            )
+            .await
+        };
         // The session may have gone while waiting for the answer.
         self.client_id()?;
 
@@ -914,9 +966,7 @@ mod tests {
             assert!(chat.session().is_none());
 
             let context = glib::MainContext::ref_thread_default();
-            let error = context
-                .block_on(chat.get_chat_history(0, 0, 10))
-                .unwrap_err();
+            let error = context.block_on(chat.get_history(0, 0, 0, 10)).unwrap_err();
             assert_eq!(error.code, 500);
             assert!(context.block_on(chat.fetch_message(1)).is_err());
 

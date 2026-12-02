@@ -25,6 +25,10 @@ mod imp {
         pub(super) member_count: Cell<i32>,
         #[property(get)]
         pub(super) status: RefCell<model::BoxedChatMemberStatus>,
+        /// Whether the supergroup is a forum, whose messages are split into
+        /// topics.
+        #[property(get)]
+        pub(super) is_forum: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -70,6 +74,7 @@ impl From<tdlib::types::Supergroup> for Supergroup {
         imp.member_count.set(td_supergroup.member_count);
         imp.status
             .replace(model::BoxedChatMemberStatus(td_supergroup.status));
+        imp.is_forum.set(td_supergroup.is_forum);
 
         obj
     }
@@ -100,7 +105,16 @@ impl Supergroup {
         self.notify_status();
     }
 
+    fn set_is_forum(&self, is_forum: bool) {
+        if self.is_forum() == is_forum {
+            return;
+        }
+        self.imp().is_forum.set(is_forum);
+        self.notify_is_forum();
+    }
+
     pub(crate) fn update(&self, td_supergroup: tdlib::types::Supergroup) {
+        self.set_is_forum(td_supergroup.is_forum);
         self.set_username(
             td_supergroup
                 .usernames

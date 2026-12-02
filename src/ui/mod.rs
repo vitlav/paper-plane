@@ -46,6 +46,7 @@ pub(crate) use self::session::ContactRow;
 pub(crate) use self::session::ContactsWindow;
 pub(crate) use self::session::Content;
 pub(crate) use self::session::EventRow;
+pub(crate) use self::session::ForumTopicsView;
 pub(crate) use self::session::MediaAlbumGrid;
 pub(crate) use self::session::MediaDownloadButton;
 pub(crate) use self::session::MediaPhotoTile;
@@ -118,6 +119,7 @@ pub(crate) fn init() {
     ContactsWindow::static_type();
     Content::static_type();
     EventRow::static_type();
+    ForumTopicsView::static_type();
     IconMapMarker::static_type();
     LoadingIndicator::static_type();
     Login::static_type();

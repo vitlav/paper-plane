@@ -29,6 +29,7 @@ pub(crate) use self::content::ChatInfoWindow;
 pub(crate) use self::content::ChatPickerDialog;
 pub(crate) use self::content::Content;
 pub(crate) use self::content::EventRow;
+pub(crate) use self::content::ForumTopicsView;
 pub(crate) use self::content::MediaAlbumGrid;
 pub(crate) use self::content::MediaDownloadButton;
 pub(crate) use self::content::MediaPhotoTile;

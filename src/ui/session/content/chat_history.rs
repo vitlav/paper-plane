@@ -42,6 +42,9 @@ mod imp {
     pub(crate) struct ChatHistory {
         pub(super) chat: glib::WeakRef<model::Chat>,
         pub(super) chat_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The forum topic whose messages are shown, if the chat is a forum.
+        pub(super) topic: RefCell<Option<model::ForumTopic>>,
+        pub(super) topic_name_handler: RefCell<Option<glib::SignalHandlerId>>,
         pub(super) model: RefCell<Option<model::ChatHistoryModel>>,
         pub(super) message_menu: OnceCell<gtk::PopoverMenu>,
         pub(super) quick_reactions: OnceCell<ui::QuickReactions>,
@@ -183,6 +186,12 @@ mod imp {
                     glib::ParamSpecObject::builder::<model::Chat>("chat")
                         .explicit_notify()
                         .build(),
+                    glib::ParamSpecObject::builder::<model::ForumTopic>("topic")
+                        .explicit_notify()
+                        .build(),
+                    glib::ParamSpecString::builder("topic-name")
+                        .read_only()
+                        .build(),
                     glib::ParamSpecBoolean::builder("sticky")
                         .read_only()
                         .build(),
@@ -201,6 +210,7 @@ mod imp {
                     let chat = value.get().unwrap();
                     obj.set_chat(chat);
                 }
+                "topic" => obj.set_topic(value.get().unwrap()),
                 "sticky" => obj.set_sticky(value.get().unwrap()),
                 _ => unimplemented!(),
             }
@@ -211,6 +221,8 @@ mod imp {
 
             match pspec.name() {
                 "chat" => obj.chat().to_value(),
+                "topic" => obj.topic().to_value(),
+                "topic-name" => obj.topic_name().to_value(),
                 "sticky" => obj.sticky().to_value(),
                 "is-secret-chat" => obj.is_secret_chat().to_value(),
                 _ => unimplemented!(),
@@ -394,12 +406,32 @@ impl ChatHistory {
     fn setup_expressions(&self) {
         let chat_expression = Self::this_expression("chat");
 
-        // Chat title
-        expressions::chat_display_name(&chat_expression).bind(
-            &*self.imp().window_title,
-            "title",
-            Some(self),
-        );
+        // The title is the name of the topic in a forum, with the title of
+        // the chat below it.
+        let chat_name = expressions::chat_display_name(&chat_expression);
+        let topic_name = Self::this_expression("topic-name");
+        gtk::ClosureExpression::new::<String>(
+            [&chat_name, &topic_name],
+            glib::closure!(|_: Option<glib::Object>, chat: String, topic: String| {
+                if topic.is_empty() {
+                    chat
+                } else {
+                    topic
+                }
+            }),
+        )
+        .bind(&*self.imp().window_title, "title", Some(self));
+        gtk::ClosureExpression::new::<String>(
+            [&chat_name, &topic_name],
+            glib::closure!(|_: Option<glib::Object>, chat: String, topic: String| {
+                if topic.is_empty() {
+                    String::new()
+                } else {
+                    chat
+                }
+            }),
+        )
+        .bind(&*self.imp().window_title, "subtitle", Some(self));
     }
 
     pub(crate) fn selection(&self) -> &MessageSelection {
@@ -849,6 +881,9 @@ impl ChatHistory {
             perform_chat_action(chat.as_ref(), tdlib::functions::close_chat);
         }
 
+        // A topic belongs to one chat.
+        self.replace_topic(None);
+
         if let Some(chat) = chat {
             self.set_is_secret_chat(matches!(chat.chat_type(), model::ChatType::Secret(_)));
 
@@ -874,8 +909,6 @@ impl ChatHistory {
                     _ => false,
                 },
             );
-
-            let model = model::ChatHistoryModel::new(chat);
 
             let handler = chat.connect_new_message(clone!(
                 #[weak(rename_to = obj)]
@@ -909,13 +942,104 @@ impl ChatHistory {
             ));
             imp.chat_handler.replace(Some(handler));
 
-            self.set_history_model(chat, &model);
-
             perform_chat_action(chat, tdlib::functions::open_chat);
         }
 
         imp.chat.set(chat);
+
+        if let Some(chat) = chat {
+            self.open_history(chat);
+        }
+
         self.notify("chat");
+    }
+
+    /// The forum topic whose messages are shown, if any.
+    pub(crate) fn topic(&self) -> Option<model::ForumTopic> {
+        self.imp().topic.borrow().clone()
+    }
+
+    /// The name of the forum topic whose messages are shown, or an empty
+    /// string.
+    pub(crate) fn topic_name(&self) -> String {
+        self.topic().map(|topic| topic.name()).unwrap_or_default()
+    }
+
+    /// Shows the messages of the forum topic `topic` of the chat, or all its
+    /// messages with `None`. A forum shows no messages without a topic.
+    pub(crate) fn set_topic(&self, topic: Option<&model::ForumTopic>) {
+        if self.topic().as_ref() == topic {
+            return;
+        }
+        if topic.is_some_and(|topic| topic.chat() != self.chat()) {
+            log::warn!("Ignoring a forum topic of another chat");
+            return;
+        }
+
+        self.replace_topic(topic);
+
+        if let Some(chat) = self.chat() {
+            // A selection belongs to the messages that are shown.
+            self.imp().selection.clear();
+            self.open_history(&chat);
+        }
+    }
+
+    fn replace_topic(&self, topic: Option<&model::ForumTopic>) {
+        let imp = self.imp();
+
+        if let (Some(old), Some(handler)) = (self.topic(), imp.topic_name_handler.take()) {
+            old.disconnect(handler);
+        }
+        if self.topic().as_ref() == topic {
+            return;
+        }
+
+        if let Some(topic) = topic {
+            let handler = topic.connect_name_notify(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_| obj.notify("topic-name")
+            ));
+            imp.topic_name_handler.replace(Some(handler));
+        }
+        imp.topic.replace(topic.cloned());
+
+        self.notify("topic");
+        self.notify("topic-name");
+    }
+
+    /// Opens the history of the chat, or of its topic, at the first unread
+    /// message.
+    fn open_history(&self, chat: &model::Chat) {
+        match self.topic() {
+            Some(topic) => {
+                let model = model::ChatHistoryModel::new_for_topic(chat, &topic);
+                self.set_history_model(chat, &model);
+            }
+            // The messages of a forum are only shown in their topics.
+            None if chat.is_forum() => self.clear_history_model(),
+            None => {
+                let model = model::ChatHistoryModel::new(chat);
+                self.set_history_model(chat, &model);
+            }
+        }
+    }
+
+    fn clear_history_model(&self) {
+        let imp = self.imp();
+        imp.list_view.set_model(None::<&gtk::SelectionModel>);
+        imp.model.replace(None);
+        self.set_highlighted_message_id(0);
+    }
+
+    /// The unread count and the last read message of the chat, or of its
+    /// topic.
+    fn unread_state(&self, chat: &model::Chat) -> (i32, i64) {
+        match self.topic() {
+            Some(topic) => (topic.unread_count(), topic.last_read_inbox_message_id()),
+            None => (chat.unread_count(), chat.last_read_inbox_message_id()),
+        }
     }
 
     /// Creates the model shown by the list view, which wraps the chat history
@@ -979,7 +1103,7 @@ impl ChatHistory {
         if model.is_unread_anchor() {
             let unread_count = self
                 .chat()
-                .map(|chat| chat.unread_count())
+                .map(|chat| self.unread_state(&chat).0)
                 .unwrap_or_default();
             position = position.saturating_sub(unread_count as u32);
         }
@@ -1164,6 +1288,34 @@ impl ChatHistory {
             return;
         };
 
+        // In a forum, the message is shown in its topic, which may be
+        // another one than the one that is shown.
+        if let Some(topics) = chat.forum_topics() {
+            utils::spawn(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                async move {
+                    match topic_of_message(&chat, &topics, message_id).await {
+                        Ok(topic) => {
+                            if obj.chat().as_ref() != Some(&chat) {
+                                return;
+                            }
+                            obj.set_topic(Some(&topic));
+                            let model = model::ChatHistoryModel::new_for_message_in_topic(
+                                &chat, &topic, message_id,
+                            );
+                            obj.set_highlighted_message_id(message_id);
+                            obj.set_history_model(&chat, &model);
+                        }
+                        Err(e) => {
+                            log::warn!("Couldn't find the topic of the message {message_id}: {e:?}")
+                        }
+                    }
+                }
+            ));
+            return;
+        }
+
         let model = model::ChatHistoryModel::new_for_message(&chat, message_id);
 
         self.set_highlighted_message_id(message_id);
@@ -1275,7 +1427,8 @@ impl ChatHistory {
         // The history is anchored at the last read message when there are
         // unread messages. A chat that was never read has no such anchor and
         // jumping to the newest message is used instead.
-        if chat.unread_count() > 0 && chat.last_read_inbox_message_id() != 0 && !model.at_newest() {
+        let (unread_count, last_read_inbox_message_id) = self.unread_state(&chat);
+        if unread_count > 0 && last_read_inbox_message_id != 0 && !model.at_newest() {
             self.jump_to_first_unread();
         } else if !model.at_newest() {
             self.go_to_newest();
@@ -1293,9 +1446,7 @@ impl ChatHistory {
             return;
         };
 
-        let model = model::ChatHistoryModel::new(&chat);
-
-        self.set_history_model(&chat, &model);
+        self.open_history(&chat);
     }
 
     /// Re-opens the history at the newest message of the chat, discarding
@@ -1308,7 +1459,11 @@ impl ChatHistory {
 
         // Not ChatHistoryModel::new, which opens chats with unread messages
         // at the first unread one.
-        let model = model::ChatHistoryModel::new_at_newest(&chat);
+        let model = match self.topic() {
+            Some(topic) => model::ChatHistoryModel::new_at_newest_in_topic(&chat, &topic),
+            None if chat.is_forum() => return,
+            None => model::ChatHistoryModel::new_at_newest(&chat),
+        };
 
         self.set_history_model(&chat, &model);
     }
@@ -1398,6 +1553,19 @@ fn revoke_of_response(response: &str) -> Option<bool> {
         "everyone" => Some(true),
         _ => None,
     }
+}
+
+/// The forum topic of the message `message_id` of the forum `chat`.
+async fn topic_of_message(
+    chat: &model::Chat,
+    topics: &model::ForumTopicList,
+    message_id: i64,
+) -> Result<model::ForumTopic, tdlib::types::Error> {
+    let message = match chat.message(message_id) {
+        Some(message) => message,
+        None => chat.fetch_message(message_id).await?,
+    };
+    topics.fetch_topic_of_message(&message).await
 }
 
 fn perform_chat_action<F, Fut>(chat: &model::Chat, op: F)

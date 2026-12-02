@@ -20,6 +20,8 @@ mod imp {
         pub(super) chat: glib::WeakRef<model::Chat>,
         pub(super) path: OnceCell<String>,
         pub(super) reply_to: OnceCell<i64>,
+        /// The forum topic that the photo is sent to, if any.
+        pub(super) topic: OnceCell<Option<tdlib::enums::MessageTopic>>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
         #[template_child]
         pub(super) toast_overlay: TemplateChild<adw::ToastOverlay>,
@@ -126,6 +128,7 @@ impl SendMediaWindow {
     pub(crate) fn new(
         parent: &gtk::Window,
         chat: &model::Chat,
+        topic: Option<tdlib::enums::MessageTopic>,
         path: String,
         reply_to: i64,
     ) -> Self {
@@ -152,6 +155,7 @@ impl SendMediaWindow {
         imp.chat.set(Some(chat));
         imp.path.set(path).unwrap();
         imp.reply_to.set(reply_to).unwrap();
+        imp.topic.set(topic).unwrap();
 
         obj
     }
@@ -206,7 +210,29 @@ impl SendMediaWindow {
                 caption,
             })
         } else {
-            let paintable = imp.picture.paintable().unwrap();
+            // The photo is decoded in the background (see `new`), and it can
+            // be sent before that is done, e.g. with a quick click on a large
+            // photo: its size is then taken from decoding it here.
+            let paintable = match imp.picture.paintable() {
+                Some(paintable) => paintable,
+                None => match ui::texture_loader::decode(imp.path.get().unwrap()).await {
+                    Ok(texture) => {
+                        imp.picture.set_paintable(Some(&texture));
+                        texture.upcast()
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to load the photo to send: {e}");
+                        imp.toast_overlay.add_toast(
+                            adw::Toast::builder()
+                                .title(gettextrs::gettext("Could not load the photo"))
+                                .timeout(3)
+                                .priority(adw::ToastPriority::High)
+                                .build(),
+                        );
+                        return;
+                    }
+                },
+            };
 
             InputMessageContent::InputMessagePhoto(InputMessagePhoto {
                 photo: tdlib::types::InputPhoto {
@@ -228,14 +254,18 @@ impl SendMediaWindow {
         let chat_id = chat.id();
         let client_id = chat.session_().client_().id();
 
-        let reply_to = Some(InputMessageReplyTo::Message(InputMessageReplyToMessage {
-            message_id: *imp.reply_to.get().unwrap(),
-            quote: None,
-            checklist_task_id: 0,
-            poll_option_id: String::new(),
-        }));
+        let reply_to_message_id = *imp.reply_to.get().unwrap();
+        let reply_to = (reply_to_message_id != 0).then(|| {
+            InputMessageReplyTo::Message(InputMessageReplyToMessage {
+                message_id: reply_to_message_id,
+                quote: None,
+                checklist_task_id: 0,
+                poll_option_id: String::new(),
+            })
+        });
+        let topic = imp.topic.get().cloned().flatten();
 
-        match tdlib::functions::send_message(chat_id, None, reply_to, None, content, client_id)
+        match tdlib::functions::send_message(chat_id, topic, reply_to, None, content, client_id)
             .await
         {
             Ok(_) => self.close(),

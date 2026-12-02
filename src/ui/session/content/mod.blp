@@ -28,8 +28,28 @@ template $Content : Adw.Bin {
       };
     }
 
-    $PaplChatHistory chat_history {
-      chat: bind template.chat;
+    // A forum shows the list of its topics first, and the messages of a
+    // topic once it is activated.
+    Adw.NavigationView navigation_view {
+      popped => $on_navigation_popped() swapped;
+
+      Adw.NavigationPage topics_page {
+        tag: "topics";
+        title: _("Topics");
+
+        child: $PaplForumTopicsView forum_topics_view {
+          topic-activated => $on_topic_activated() swapped;
+        };
+      }
+
+      Adw.NavigationPage history_page {
+        tag: "history";
+        title: _("Messages");
+
+        child: $PaplChatHistory chat_history {
+          chat: bind template.chat;
+        };
+      }
     }
   }
 }

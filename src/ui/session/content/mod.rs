@@ -5,6 +5,7 @@ mod chat_history_row;
 mod chat_info_window;
 mod chat_picker_dialog;
 mod event_row;
+mod forum_topics_view;
 mod media_viewer;
 mod media_viewer_page;
 mod message_row;
@@ -13,9 +14,9 @@ mod send_media_window;
 
 use std::sync::OnceLock;
 
+use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::glib;
-use gtk::prelude::*;
 use gtk::CompositeTemplate;
 
 pub(crate) use self::background::Background;
@@ -25,6 +26,7 @@ pub(crate) use self::chat_history_row::ChatHistoryRow;
 pub(crate) use self::chat_info_window::ChatInfoWindow;
 pub(crate) use self::chat_picker_dialog::ChatPickerDialog;
 pub(crate) use self::event_row::EventRow;
+pub(crate) use self::forum_topics_view::ForumTopicsView;
 pub(crate) use self::media_viewer::MediaViewer;
 pub(crate) use self::media_viewer::ViewerEntry;
 pub(crate) use self::media_viewer::ViewerItem;
@@ -71,6 +73,14 @@ mod imp {
         #[template_child]
         pub(super) unselected_chat_view: TemplateChild<adw::ToolbarView>,
         #[template_child]
+        pub(super) navigation_view: TemplateChild<adw::NavigationView>,
+        #[template_child]
+        pub(super) topics_page: TemplateChild<adw::NavigationPage>,
+        #[template_child]
+        pub(super) history_page: TemplateChild<adw::NavigationPage>,
+        #[template_child]
+        pub(super) forum_topics_view: TemplateChild<ForumTopicsView>,
+        #[template_child]
         pub(super) chat_history: TemplateChild<ChatHistory>,
     }
 
@@ -82,10 +92,27 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             klass.bind_template();
+            klass.bind_template_callbacks();
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
             obj.init_template();
+        }
+    }
+
+    #[gtk::template_callbacks]
+    impl Content {
+        #[template_callback]
+        fn on_topic_activated(&self, topic: &model::ForumTopic) {
+            self.obj().open_topic(topic);
+        }
+
+        /// Going back from the messages of a topic shows the topic list.
+        #[template_callback]
+        fn on_navigation_popped(&self, page: &adw::NavigationPage) {
+            if page == &*self.history_page {
+                self.chat_history.set_topic(None);
+            }
         }
     }
 
@@ -118,6 +145,20 @@ mod imp {
                 "chat" => obj.chat().to_value(),
                 _ => unimplemented!(),
             }
+        }
+
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            let obj = self.obj();
+            self.chat_history.connect_notify_local(
+                Some("topic"),
+                glib::clone!(
+                    #[weak]
+                    obj,
+                    move |_, _| obj.on_topic_changed()
+                ),
+            );
         }
     }
 
@@ -166,14 +207,49 @@ impl Content {
 
         let imp = self.imp();
         if chat.is_some() {
-            imp.stack.set_visible_child(&imp.chat_history.get());
+            imp.stack.set_visible_child(&imp.navigation_view.get());
         } else {
             imp.stack.set_visible_child(&imp.unselected_chat_view.get());
         }
 
         imp.chat.set(chat);
 
+        // The chat history is bound to the chat, see the template.
         self.notify("chat");
+
+        let is_forum = chat.is_some_and(model::Chat::is_forum);
+        imp.forum_topics_view
+            .set_chat(if is_forum { chat } else { None });
+        let root = if is_forum {
+            &imp.topics_page
+        } else {
+            &imp.history_page
+        };
+        imp.navigation_view.replace(&[root.get()]);
+    }
+
+    /// Shows the messages of the forum topic `topic` of the current chat.
+    pub(crate) fn open_topic(&self, topic: &model::ForumTopic) {
+        let imp = self.imp();
+        if topic.chat() != self.chat() {
+            return;
+        }
+
+        imp.chat_history.set_topic(Some(topic));
+    }
+
+    /// Shows the messages of the topic that the chat history switched to,
+    /// e.g. when jumping to a message of another topic.
+    fn on_topic_changed(&self) {
+        let imp = self.imp();
+        let Some(topic) = imp.chat_history.topic() else {
+            return;
+        };
+
+        imp.history_page.set_title(&topic.name());
+        if imp.navigation_view.visible_page().as_ref() != Some(&*imp.history_page) {
+            imp.navigation_view.push(&*imp.history_page);
+        }
     }
 }
 
@@ -185,6 +261,7 @@ pub(crate) fn gtk_checks() {
     media_viewer_page::gtk_check();
     media_viewer::gtk_check();
     chat_history::gtk_check();
+    forum_topics_view::gtk_check();
     chat_action_bar::gtk_check();
     message_selection::gtk_check();
     chat_picker_dialog::gtk_check();

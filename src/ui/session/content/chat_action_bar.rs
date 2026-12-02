@@ -46,6 +46,8 @@ mod imp {
     #[template(resource = "/app/drey/paper-plane/ui/session/content/chat_action_bar.ui")]
     pub(crate) struct ChatActionBar {
         pub(super) chat: glib::WeakRef<model::Chat>,
+        /// The forum topic that the messages are sent to, if any.
+        pub(super) topic: RefCell<Option<model::ForumTopic>>,
         pub(super) chat_action_in_cooldown: Cell<bool>,
         pub(super) state: Cell<ChatActionBarState>,
         pub(super) emoji_chooser: RefCell<Option<gtk::EmojiChooser>>,
@@ -172,15 +174,21 @@ mod imp {
         fn properties() -> &'static [glib::ParamSpec] {
             static PROPERTIES: OnceLock<Vec<glib::ParamSpec>> = OnceLock::new();
             PROPERTIES.get_or_init(|| {
-                vec![glib::ParamSpecObject::builder::<model::Chat>("chat")
-                    .explicit_notify()
-                    .build()]
+                vec![
+                    glib::ParamSpecObject::builder::<model::Chat>("chat")
+                        .explicit_notify()
+                        .build(),
+                    glib::ParamSpecObject::builder::<model::ForumTopic>("topic")
+                        .explicit_notify()
+                        .build(),
+                ]
             })
         }
 
         fn set_property(&self, _id: usize, value: &glib::Value, pspec: &glib::ParamSpec) {
             match pspec.name() {
                 "chat" => self.obj().set_chat(value.get().unwrap()),
+                "topic" => self.obj().set_topic(value.get().unwrap()),
                 _ => unimplemented!(),
             }
         }
@@ -188,6 +196,7 @@ mod imp {
         fn property(&self, _id: usize, pspec: &glib::ParamSpec) -> glib::Value {
             match pspec.name() {
                 "chat" => self.obj().chat().to_value(),
+                "topic" => self.obj().topic().to_value(),
                 _ => unimplemented!(),
             }
         }
@@ -375,9 +384,7 @@ impl ChatActionBar {
         // If the new state is "Editing", save the current
         // message composition state as draft message first
         if let ChatActionBarState::Editing(_) = state {
-            utils::block_on(async move {
-                self.save_message_as_draft().await;
-            });
+            utils::block_on(self.save_message_as_draft());
         }
 
         imp.state.set(state);
@@ -537,8 +544,14 @@ impl ChatActionBar {
             let path = file.path().unwrap().to_str().unwrap().to_string();
             let chat = self.chat().unwrap();
 
-            ui::SendMediaWindow::new(&parent, &chat, path, self.imp().state.get().replying())
-                .present();
+            ui::SendMediaWindow::new(
+                &parent,
+                &chat,
+                self.message_topic(),
+                path,
+                self.imp().state.get().replying(),
+            )
+            .present();
         }
     }
 
@@ -587,7 +600,12 @@ impl ChatActionBar {
 
                 // Send the message
                 let result = tdlib::functions::send_message(
-                    chat_id, None, reply_to, None, message, client_id,
+                    chat_id,
+                    self.message_topic(),
+                    reply_to,
+                    None,
+                    message,
+                    client_id,
                 )
                 .await;
                 if let Err(e) = result {
@@ -640,16 +658,29 @@ impl ChatActionBar {
         }
     }
 
-    async fn save_message_as_draft(&self) {
-        if let Some(chat) = self.chat() {
-            let client_id = chat.session_().client_().id();
-            let chat_id = chat.id();
-            let reply_to_message_id =
-                if let ChatActionBarState::Replying(id) = self.imp().state.get() {
-                    id
-                } else {
-                    0
-                };
+    /// Saves the message that is composed as the draft of the chat, or of
+    /// its topic.
+    ///
+    /// The state is taken when this is called, not when the returned future
+    /// runs, as the chat or the topic may change in between.
+    fn save_message_as_draft(&self) -> impl std::future::Future<Output = ()> + 'static {
+        let imp = self.imp();
+        let chat = self.chat();
+        let topic = self.message_topic();
+        let text = imp.message_entry.formatted_text().map(|text| text.0);
+        let reply_to_message_id = if let ChatActionBarState::Replying(id) = imp.state.get() {
+            id
+        } else {
+            0
+        };
+
+        async move {
+            let Some(chat) = chat else {
+                return;
+            };
+            let Ok(client_id) = chat.client_id() else {
+                return;
+            };
             let reply_to = if reply_to_message_id != 0 {
                 Some(tdlib::enums::InputMessageReplyTo::Message(
                     tdlib::types::InputMessageReplyToMessage {
@@ -662,25 +693,36 @@ impl ChatActionBar {
             } else {
                 None
             };
-            let draft_message = self.imp().message_entry.as_markdown().await.map(|text| {
-                tdlib::types::DraftMessage {
-                    reply_to,
-                    date: glib::DateTime::now_local().unwrap().to_unix() as i32,
-                    content: tdlib::enums::DraftMessageContent::Text(
-                        tdlib::types::DraftMessageContentText {
-                            text,
-                            link_preview_options: None,
-                        },
-                    ),
-                    effect_id: 0,
-                    suggested_post_info: None,
-                }
+            let text = match text {
+                Some(text) => Some(
+                    tdlib::functions::parse_markdown(text.clone(), client_id)
+                        .await
+                        .map(|tdlib::enums::FormattedText::FormattedText(text)| text)
+                        .unwrap_or(text),
+                ),
+                None => None,
+            };
+            let draft_message = text.map(|text| tdlib::types::DraftMessage {
+                reply_to,
+                date: glib::DateTime::now_local().unwrap().to_unix() as i32,
+                content: tdlib::enums::DraftMessageContent::Text(
+                    tdlib::types::DraftMessageContentText {
+                        text,
+                        link_preview_options: None,
+                    },
+                ),
+                effect_id: 0,
+                suggested_post_info: None,
             });
 
             // Save draft message
-            let result =
-                tdlib::functions::set_chat_draft_message(chat_id, None, draft_message, client_id)
-                    .await;
+            let result = tdlib::functions::set_chat_draft_message(
+                chat.id(),
+                topic,
+                draft_message,
+                client_id,
+            )
+            .await;
             if let Err(e) = result {
                 log::warn!("Error setting a draft message: {:?}", e);
             }
@@ -719,8 +761,13 @@ impl ChatActionBar {
             imp.chat_action_in_cooldown.set(true);
 
             // Send typing action
-            let result =
-                tdlib::functions::send_chat_action(chat_id, None, Some(action), client_id).await;
+            let result = tdlib::functions::send_chat_action(
+                chat_id,
+                self.message_topic(),
+                Some(action),
+                client_id,
+            )
+            .await;
             if result.is_ok() {
                 glib::timeout_add_seconds_local_once(
                     5,
@@ -772,8 +819,14 @@ impl ChatActionBar {
 
             let parent = self.root().and_downcast().unwrap();
             let path = path.to_str().unwrap().to_string();
-            ui::SendMediaWindow::new(&parent, &chat, path, self.imp().state.get().replying())
-                .present();
+            ui::SendMediaWindow::new(
+                &parent,
+                &chat,
+                self.message_topic(),
+                path,
+                self.imp().state.get().replying(),
+            )
+            .present();
         }
 
         Ok(())
@@ -783,20 +836,51 @@ impl ChatActionBar {
         self.imp().chat.upgrade()
     }
 
+    pub(crate) fn topic(&self) -> Option<model::ForumTopic> {
+        self.imp().topic.borrow().clone()
+    }
+
+    /// The topic of the messages that are sent, for TDLib requests.
+    fn message_topic(&self) -> Option<tdlib::enums::MessageTopic> {
+        self.topic().map(|topic| topic.message_topic())
+    }
+
+    /// Sends the messages to the forum topic `topic` of the chat. The draft
+    /// of the previous topic is saved, and the one of `topic` is loaded.
+    fn set_topic(&self, topic: Option<&model::ForumTopic>) {
+        if self.topic().as_ref() == topic {
+            return;
+        }
+
+        utils::spawn(self.save_message_as_draft());
+
+        self.imp().topic.replace(topic.cloned());
+
+        let draft_message = match topic {
+            Some(topic) => topic.draft_message(),
+            None => self.chat().and_then(|chat| chat.draft_message()),
+        };
+        match draft_message {
+            Some(draft_message) => self.load_draft_message(draft_message),
+            None => self.reset(),
+        }
+        self.imp().chat_action_in_cooldown.set(false);
+
+        self.notify("topic");
+    }
+
     fn set_chat(&self, chat: Option<&model::Chat>) {
         if self.chat().as_ref() == chat {
             return;
         }
 
-        utils::spawn(clone!(
-            #[weak(rename_to = obj)]
-            self,
-            async move {
-                obj.save_message_as_draft().await;
-            }
-        ));
+        utils::spawn(self.save_message_as_draft());
 
         let imp = self.imp();
+        // A topic belongs to one chat.
+        if imp.topic.replace(None).is_some() {
+            self.notify("topic");
+        }
         let mut bindings = imp.bindings.borrow_mut();
         while let Some(binding) = bindings.pop() {
             binding.unwatch();

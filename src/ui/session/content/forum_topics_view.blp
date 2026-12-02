@@ -1,0 +1,64 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $PaplForumTopicsView : Adw.Bin {
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      title-widget: Adw.WindowTitle window_title {
+        subtitle: _("Topics");
+      };
+    }
+
+    [top]
+    $PaplAudioPlayerBar {}
+
+    content: Stack stack {
+      transition-type: crossfade;
+
+      StackPage {
+        name: "loading";
+
+        child: Adw.Spinner {
+          halign: center;
+          valign: center;
+          width-request: 32;
+          height-request: 32;
+        };
+      }
+
+      StackPage {
+        name: "empty";
+
+        child: Adw.StatusPage {
+          icon-name: "user-available-symbolic";
+          title: _("No Topics");
+        };
+      }
+
+      StackPage {
+        name: "topics";
+
+        child: ScrolledWindow scrolled_window {
+          hscrollbar-policy: never;
+          vexpand: true;
+
+          child: Adw.ClampScrollable {
+            maximum-size: 800;
+            tightening-threshold: 600;
+
+            child: ListView list_view {
+              single-click-activate: true;
+              activate => $on_list_view_activated() swapped;
+
+              styles [
+                "navigation-sidebar",
+                "forum-topics",
+              ]
+            };
+          };
+        };
+      }
+    };
+  };
+}
