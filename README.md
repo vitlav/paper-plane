@@ -74,6 +74,39 @@ flatpak update
 You can also grab the latest CI build with test API credentials from [here](https://nightly.link/vitlav/paper-plane/workflows/ci/next).
 Then you need to unzip the archive's content and install the application with the command `flatpak install paper-plane.flatpak`. Keep in mind that these test credentials are even more riskier than those from the Flathub release. Also, you need to manually keep it updated.
 
+### NixOS (and Mobile NixOS)
+
+The repository is a Nix flake that builds Paper Plane for `x86_64-linux` and `aarch64-linux` (phones and tablets running Mobile NixOS or NixOS on ARM) against the TDLib and tlottie of nixpkgs. Try it without installing:
+```shell
+nix run github:antono/paper-plane
+```
+To install it on NixOS, add the flake to the inputs of the system flake and the package to the system packages:
+```nix
+{
+  inputs.paper-plane.url = "github:antono/paper-plane";
+
+  outputs = { nixpkgs, paper-plane, ... }: {
+    nixosConfigurations.phone = nixpkgs.lib.nixosSystem {
+      system = "aarch64-linux";
+      modules = [
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            paper-plane.packages.${pkgs.stdenv.hostPlatform.system}.default
+          ];
+        })
+      ];
+    };
+  };
+}
+```
+The package uses Telegram's test API credentials (see below); set your own with `paper-plane.packages.<system>.default.overrideAttrs (old: { mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dtg_api_id=…" "-Dtg_api_hash=…" ]; })`.
+
+Building on the phone itself, or on an x86_64 machine that emulates aarch64 (`boot.binfmt.emulatedSystems = [ "aarch64-linux" ];`), takes long with the release profile (link-time optimization on a single core). `paper-plane-quick` is the same application built without link-time optimization and without running the tests, for trying changes on a device:
+```shell
+nix build .#packages.aarch64-linux.paper-plane-quick
+```
+`nix develop` opens a shell with everything the Meson build needs.
+
 ## Telegram API Credentials
 
 Telegram requires custom clients to set some credentials for using their API. Paper Plane doesn't provide official API credentials, so the packagers are expected to set their own credentials for distributing the app, obtainable at https://my.telegram.org/. However, Paper Plane includes the Telegram's test credentials by default, which are very limited, but usable (especially for development). However, it's known that Telegram sometimes decides to ban accounts that use such credentials (especially newer accounts). For that reason, it's suggested to use your own API credentials, which can be set by using meson options (see the `Build Instructions` section below).

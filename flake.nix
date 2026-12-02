@@ -17,9 +17,9 @@
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
-      # The TDLib API is generated from tdlib-rs/tl/api_<version>.tl of the
-      # TDLib found through pkg-config, so TDLib has to be a version whose
-      # schema is in the tree. Bump together with tdlib-rs/tl/ and meson.build.
+      # The TDLib API is generated from crates/tdlib-rs/tl/api_<version>.tl of
+      # the TDLib found through pkg-config, so TDLib has to be a version whose
+      # schema is in the tree. Bump together with crates/tdlib-rs/tl/.
       tdlibFor =
         pkgs:
         pkgs.tdlib.overrideAttrs {
@@ -30,6 +30,29 @@
             rev = "a8f21f5230172634becc1739050ef23ecd6ea291";
             hash = "sha256-cCNXRyeu6ZMf/0oxipPPUyniGuLzvWFLWCvklPIYvzk=";
           };
+        };
+
+      # tlottie of nixpkgs has the library and the header but no pkg-config
+      # file, which gtk-tlottie (-Dsticker-renderer=system) and Meson look for.
+      tlottieFor =
+        pkgs:
+        pkgs.symlinkJoin {
+          name = "tlottie-with-pc-${pkgs.tlottie.version}";
+          inherit (pkgs.tlottie) version;
+          paths = [ pkgs.tlottie ];
+          postBuild = ''
+            mkdir -p $out/lib/pkgconfig
+            cat > $out/lib/pkgconfig/tlottie.pc <<EOF
+            libdir=$out/lib
+            includedir=$out/include
+
+            Name: tlottie
+            Description: Lottie renderer of Telegram Desktop
+            Version: ${pkgs.tlottie.version}
+            Libs: -L$out/lib -ltlottie
+            Cflags: -I$out/include
+            EOF
+          '';
         };
 
       nativeBuildInputsFor =
@@ -60,11 +83,11 @@
           libadwaita
           libshumate
           libvpx
-          rlottie
+          (tlottieFor pkgs) # animated stickers, -Dsticker-renderer=system
           (tdlibFor pkgs)
         ];
 
-      version = "0.1.0-beta.6";
+      version = "0.1.1";
 
       # The vendored crates, shared by the dependencies and the application:
       # Cargo tells crates apart by the path of their sources, so building
@@ -107,7 +130,7 @@
             inherit version src;
             cargoVendorDir = cargoVendorDirFor pkgs;
             # The crates of the workspace are replaced by empty ones, except for
-            # the vendored tdlib-rs: generating and compiling the TDLib API is
+            # the vendored tdlib-rs (crates/): generating and compiling the TDLib API is
             # the longest part of the build, and it only changes with TDLib.
             # The tests are left out: they are not part of the workspace, and
             # a change to one of their manifests would rebuild everything.
@@ -122,8 +145,8 @@
                   path != tests && !pkgs.lib.hasPrefix "${tests}/" path;
               };
               extraDummyScript = ''
-                rm -rf $out/tdlib-rs
-                cp -r --no-preserve=mode ${./tdlib-rs} $out/tdlib-rs
+                rm -rf $out/crates
+                cp -r --no-preserve=mode ${./crates} $out/crates
               '';
             };
             # The same inputs as the Meson build, as the build scripts of the
@@ -137,9 +160,12 @@
             dontUseNinjaCheck = true;
             dontWrapGApps = true;
             preBuild = dropRandomSeed;
-            # The same profile as the Meson build, see src/meson.build.
+            # The same profile and features as the Meson build with its default
+            # options (-Dtdlib-backend=pkg-config -Dsticker-renderer=system),
+            # see src/meson.build: the default features of Cargo.toml download
+            # TDLib, which the sandbox does not allow.
             cargoCheckCommand = "true";
-            cargoBuildCommand = "cargo build --release";
+            cargoBuildCommand = "cargo build --release --no-default-features --features pkg-config,tlottie";
             doCheck = false;
           }
         );
