@@ -111,7 +111,6 @@ pub(crate) use self::proxy_manager::ProxyManager;
 pub(crate) use self::proxies::ProxyEntry;
 pub(crate) use self::proxies::ProxyItem;
 pub(crate) use self::proxies::ProxyKind;
-pub(crate) use self::proxies::ProxyStatus;
 pub(crate) use self::reversed_list_model::ReversedListModel;
 pub(crate) use self::secret_chat::SecretChat;
 pub(crate) use self::secret_chat::SecretChatState;

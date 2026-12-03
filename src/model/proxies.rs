@@ -99,6 +99,12 @@ pub(crate) fn entry_from_added(added: &tdlib::types::AddedProxy) -> ProxyEntry {
             String::new(),
             t.secret.clone(),
         ),
+        ProxyType::Web(t) => (
+            ProxyKind::Mtproto,
+            String::new(),
+            String::new(),
+            t.secret.clone(),
+        ),
     };
 
     ProxyEntry {

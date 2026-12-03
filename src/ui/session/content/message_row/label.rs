@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
 
-use crate::ui;
+use crate::{ui, utils};
 
 const OBJECT_REPLACEMENT_CHARACTER: char = '\u{FFFC}';
 /// Follows the spacer in the text view, see `fill_text_view`.
@@ -172,8 +172,7 @@ mod imp {
                 let Some(link) = utils::proxy_link::parse_proxy_link(uri) else {
                     return glib::Propagation::Proceed;
                 };
-                let Some(session) = utils::ancestor::<_, ui::Session>(&obj).and_then(|s| s.model())
-                else {
+                let Some(session) = utils::ancestor::<_, ui::Session>(&obj).model() else {
                     return glib::Propagation::Proceed;
                 };
                 let Some(window) = obj.root().and_downcast::<gtk::Window>() else {

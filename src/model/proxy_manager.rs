@@ -102,7 +102,9 @@ impl ProxyManager {
         glib::Object::builder().property("client", client).build()
     }
 
-    weak_getter!(client_, client, model::Client);
+    pub(crate) fn client_(&self) -> model::Client {
+        self.client().unwrap()
+    }
 
     pub(crate) fn set_connection_online(&self, online: bool) {
         let imp = self.imp();

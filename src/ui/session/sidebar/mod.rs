@@ -111,10 +111,10 @@ mod imp {
                 return;
             }
 
-            if let Some((weak, id)) = self.proxy_handler.borrow_mut().take()
-                && let Some(manager) = weak.upgrade()
-            {
-                manager.disconnect(id);
+            if let Some((weak, id)) = self.proxy_handler.borrow_mut().take() {
+                if let Some(manager) = weak.upgrade() {
+                    manager.disconnect(id);
+                }
             }
             obj.update_shield_styling(false);
 
@@ -266,12 +266,10 @@ impl Sidebar {
     }
 
     fn show_proxies(&self) {
-        let Some(client) = utils::ancestor::<_, ui::Session>(self)
-            .and_then(|session| session.model())
-            .map(|session| session.client_())
-        else {
+        let Some(session) = utils::ancestor::<_, ui::Session>(self).model() else {
             return;
         };
+        let client = session.client_();
         let Some(window) = self.root().and_downcast::<gtk::Window>() else {
             return;
         };
