@@ -445,7 +445,10 @@ impl MediaVideoTile {
         imp.pending_play.set(false);
         imp.media_prepared.set(false);
 
-        self.disconnect_click_handler();
+        // The click handler is kept: it is set by `update_status` according
+        // to the file status, which closing the stream does not change.
+        // Dropping it here made the tile ignore clicks after the first one,
+        // and after it was scrolled out of sight and back.
 
         // Show the preview, so that the tile is not empty once the
         // media stream is closed.
@@ -899,6 +902,13 @@ pub(crate) fn gtk_check() {
         tile.pause_for_invisibility();
         assert!(!media.is_playing());
 
+        // The tile keeps reacting to clicks once its stream is closed, as
+        // when it is scrolled out of sight and back.
+        assert!(imp.click_handler_id.borrow().is_some());
         tile.close_media();
+        assert!(
+            imp.click_handler_id.borrow().is_some(),
+            "the tile ignores clicks once its stream is closed"
+        );
     });
 }
