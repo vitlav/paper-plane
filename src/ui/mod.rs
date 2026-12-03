@@ -101,6 +101,7 @@ pub(crate) use self::session::SidebarSelection;
 pub(crate) use self::session::Switcher as SessionSwitcher;
 pub(crate) use self::session::ViewerEntry;
 pub(crate) use self::session::ViewerItem;
+pub(crate) use self::session::telegram_link;
 pub(crate) use self::window::Window;
 
 pub(crate) fn init() {

@@ -63,6 +63,7 @@ pub(crate) use self::content::ReactionsChooser;
 pub(crate) use self::content::SendMediaWindow;
 pub(crate) use self::content::ViewerEntry;
 pub(crate) use self::content::ViewerItem;
+pub(crate) use self::content::telegram_link;
 use self::playback_manager::PlaybackManager;
 pub(crate) use self::preferences_dialog::PreferencesDialog;
 pub(crate) use self::row::Row;
