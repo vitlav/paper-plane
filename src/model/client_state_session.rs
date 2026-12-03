@@ -84,6 +84,10 @@ mod imp {
 
             let obj = &*self.obj();
 
+            // Start loading chats immediately. Setting the server-side option
+            // below can remain pending indefinitely without connectivity.
+            obj.fetch_chats();
+
             utils::spawn(clone!(
                 #[weak]
                 obj,
@@ -103,7 +107,6 @@ mod imp {
                         );
                     }
 
-                    obj.fetch_chats();
                 }
             ));
         }
