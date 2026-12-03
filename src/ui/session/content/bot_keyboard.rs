@@ -98,9 +98,15 @@ fn is_mini_app_link(uri: &str) -> bool {
     ) {
         return false;
     }
-    let query = rest.split_once('?').map(|(_, query)| query).unwrap_or_default();
+    let query = rest
+        .split_once('?')
+        .map(|(_, query)| query)
+        .unwrap_or_default();
     query.split(['&', '#']).any(|parameter| {
-        matches!(parameter.split('=').next(), Some("startapp" | "startattach"))
+        matches!(
+            parameter.split('=').next(),
+            Some("startapp" | "startattach")
+        )
     })
 }
 
@@ -552,10 +558,14 @@ mod tests {
     #[test]
     fn mini_app_links_need_the_feature() {
         assert!(is_mini_app_link("https://t.me/example?startapp=game"));
-        assert!(is_mini_app_link("https://www.telegram.me/example?startattach=data"));
+        assert!(is_mini_app_link(
+            "https://www.telegram.me/example?startattach=data"
+        ));
         assert!(!is_mini_app_link("https://t.me/example?start=chat"));
         assert!(!is_mini_app_link("https://example.com/?startapp=game"));
-        assert!(!is_mini_app_link("https://t.me/example?start=chat&other=startapp"));
+        assert!(!is_mini_app_link(
+            "https://t.me/example?start=chat&other=startapp"
+        ));
     }
 }
 

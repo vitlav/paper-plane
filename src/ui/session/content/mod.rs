@@ -1,7 +1,5 @@
 mod background;
 mod bot_keyboard;
-#[cfg(feature = "mini-apps")]
-pub(crate) mod mini_app;
 mod chat_action_bar;
 mod chat_history;
 mod chat_history_row;
@@ -14,6 +12,7 @@ mod media_viewer;
 mod media_viewer_page;
 mod message_row;
 mod message_selection;
+#[cfg(feature = "mini-apps")]
 pub(crate) mod mini_app;
 mod send_media_window;
 

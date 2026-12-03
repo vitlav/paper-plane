@@ -1194,16 +1194,18 @@ impl ChatActionBar {
                 move |_| obj.update_bot_menu_button()
             )));
             handlers.push(bot.connect_bot_commands_notify(clone!(
-                    #[weak(rename_to = obj)]
-                    self,
-                    move |bot| obj.set_bot_commands(
+                #[weak(rename_to = obj)]
+                self,
+                move |bot| {
+                    obj.set_bot_commands(
                         bot.bot_commands()
                             .0
                             .into_iter()
                             .map(|command| (bot.clone(), command))
-                            .collect()
+                            .collect(),
                     )
-                )));
+                }
+            )));
             imp.menu_bot.replace(Some((bot.clone(), handlers)));
             self.set_bot_commands(
                 bot.bot_commands()
@@ -1369,34 +1371,35 @@ impl ChatActionBar {
         let imp = self.imp();
         #[cfg(feature = "mini-apps")]
         {
-        let menu_button = imp
-            .menu_bot
-            .borrow()
-            .as_ref()
-            .and_then(|(bot, _)| bot.bot_menu_button());
-        match menu_button {
-            Some(model::BoxedBotMenuButton(button)) => {
-                let text = if button.text.is_empty() {
-                    gettext("Menu")
-                } else {
-                    button.text
-                };
-                imp.bot_menu_label.set_label(&text);
-                imp.bot_menu_button.set_tooltip_text(Some(&text));
-                imp.bot_menu_button.set_visible(true);
+            let menu_button = imp
+                .menu_bot
+                .borrow()
+                .as_ref()
+                .and_then(|(bot, _)| bot.bot_menu_button());
+            match menu_button {
+                Some(model::BoxedBotMenuButton(button)) => {
+                    let text = if button.text.is_empty() {
+                        gettext("Menu")
+                    } else {
+                        button.text
+                    };
+                    imp.bot_menu_label.set_label(&text);
+                    imp.bot_menu_button.set_tooltip_text(Some(&text));
+                    imp.bot_menu_button.set_visible(true);
+                }
+                None => imp.bot_menu_button.set_visible(false),
             }
-            None => imp.bot_menu_button.set_visible(false),
-        }
-        // The Mini App of the menu button takes the place of the commands,
-        // as in Telegram; the commands can still be typed.
-        imp.bot_commands_button.set_visible(
-            !imp.bot_menu_button.is_visible() && !imp.bot_commands.borrow().is_empty(),
-        );
+            // The Mini App of the menu button takes the place of the commands,
+            // as in Telegram; the commands can still be typed.
+            imp.bot_commands_button.set_visible(
+                !imp.bot_menu_button.is_visible() && !imp.bot_commands.borrow().is_empty(),
+            );
         }
         #[cfg(not(feature = "mini-apps"))]
         {
             imp.bot_menu_button.set_visible(false);
-            imp.bot_commands_button.set_visible(!imp.bot_commands.borrow().is_empty());
+            imp.bot_commands_button
+                .set_visible(!imp.bot_commands.borrow().is_empty());
         }
     }
 
@@ -1846,33 +1849,33 @@ pub(crate) fn gtk_check() {
         bar.set_property("chat", &bot_chat);
         #[cfg(feature = "mini-apps")]
         {
-        // Only bots that have one show it
-        assert!(!imp.bot_menu_button.is_visible());
-        assert!(!imp.bot_menu_button.is_visible());
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: "Order 137".to_owned(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert!(imp.bot_menu_button.is_visible());
-        assert_eq!(imp.bot_menu_label.label(), "Order 137");
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: String::new(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert_eq!(imp.bot_menu_label.label(), gettext("Menu"));
+            // Only bots that have one show it
+            assert!(!imp.bot_menu_button.is_visible());
+            assert!(!imp.bot_menu_button.is_visible());
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: "Order 137".to_owned(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert!(imp.bot_menu_button.is_visible());
+            assert_eq!(imp.bot_menu_label.label(), "Order 137");
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: String::new(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert_eq!(imp.bot_menu_label.label(), gettext("Menu"));
 
-        // Another chat hides it, and no longer follows the bot
-        bar.set_property("chat", &without_draft);
-        assert!(!imp.bot_menu_button.is_visible());
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: "Again".to_owned(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert!(!imp.bot_menu_button.is_visible());
-        bar.set_property("chat", &bot_chat);
-        assert!(imp.bot_menu_button.is_visible());
-        bot.set_bot_menu_button_for_test(None);
-        assert!(!imp.bot_menu_button.is_visible());
+            // Another chat hides it, and no longer follows the bot
+            bar.set_property("chat", &without_draft);
+            assert!(!imp.bot_menu_button.is_visible());
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: "Again".to_owned(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert!(!imp.bot_menu_button.is_visible());
+            bar.set_property("chat", &bot_chat);
+            assert!(imp.bot_menu_button.is_visible());
+            bot.set_bot_menu_button_for_test(None);
+            assert!(!imp.bot_menu_button.is_visible());
         }
 
         eprintln!("commands menu of bots in the composer");
@@ -1899,15 +1902,15 @@ pub(crate) fn gtk_check() {
 
         #[cfg(feature = "mini-apps")]
         {
-        // The Mini App of the menu button takes the place of the commands
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: "Open".to_owned(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert!(imp.bot_menu_button.is_visible());
-        assert!(!imp.bot_commands_button.is_visible());
-        bot.set_bot_menu_button_for_test(None);
-        assert!(imp.bot_commands_button.is_visible());
+            // The Mini App of the menu button takes the place of the commands
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: "Open".to_owned(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert!(imp.bot_menu_button.is_visible());
+            assert!(!imp.bot_commands_button.is_visible());
+            bot.set_bot_menu_button_for_test(None);
+            assert!(imp.bot_commands_button.is_visible());
         }
 
         // Another chat drops them
