@@ -667,32 +667,84 @@ def test_jump_to_message_and_back_to_the_newest(app):
     app.assert_all_requests_supported()
 
 
-def test_scroll_down_jumps_to_the_first_unread(app):
-    """In a chat with unread messages, the scroll-down button returns to the
-    first unread message, not to the newest one."""
+def corner(state):
+    """The corner buttons: (scroll-down shown, its unread count, the unread
+    mentions of the mention button, 0 when it is hidden)."""
+    shown, unread, mentions = state["corner"]
+    return shown == "true", int(unread), int(mentions)
+
+
+def test_scroll_down_reaches_the_newest_and_reads_the_chat(app):
+    """In a chat opened at its unread messages, the scroll-down button
+    shows the newest message at the bottom, which is then viewed, so the
+    unread count of the button goes away.
+
+    It used to re-open the history at the first unread message, where the
+    view already was: the button seemed to do nothing, and the count
+    stayed."""
     app.wait_until_logged_in()
     app.open_chat(1004)
     # 100 of 151 messages are unread: the history is anchored at the last
     # read message, 51.
     state, _ = app.wait_for(
         "the history of Dave's chat at the first unread message",
-        lambda: (r := history_ids(app, 1004)) and 51 in r[1] and r,
+        lambda: (r := history_ids(app, 1004)) and 51 in r[1] and "corner" in r[0] and r,
     )
-    assert state["history"][1] == "51", state["history"]
-
-    app.action("auto-history-action", "('jump-to-message', int64 5)")
-    app.wait_for(
-        "the history around message 5",
-        lambda: (r := history_ids(app, 1004)) and r[0]["history"][1] == "5" and 5 in r[1] and r,
-    )
+    assert state["history"] == ["false", "51"], state["history"]
+    shown, unread, _ = corner(state)
+    assert shown, "the scroll-down button is hidden away from the bottom"
+    assert unread > 0, state["corner"]
 
     app.action("auto-history-action", "('scroll-down', int64 0)")
     state, ids = app.wait_for(
-        "the history anchored at the first unread message again",
-        lambda: (r := history_ids(app, 1004)) and r[0]["history"][1] == "51" and 51 in r[1] and r,
+        "the newest message at the bottom",
+        lambda: (r := history_ids(app, 1004)) and 151 in r[1] and at_bottom(r[0]) and r,
     )
-    # Newer messages may follow by scrolling; the anchor tells the first
-    # unread message (51) from the newest one (go_to_newest).
+    assert state["history"] == ["true", "0"], state["history"]
+
+    state = app.wait_for(
+        "the chat read, the scroll-down button gone",
+        lambda: (s := app.state()) and corner(s) == (False, 0, 0) and s,
+    )
+    viewed = {i for r in app.requests("viewMessages") for i in r["request"]["message_ids"]}
+    assert 151 in viewed, "the newest message was not viewed"
+    rows = {r[0]: r[2] for r in app.chat_rows()}
+    assert rows["1004"] == "0", rows
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_mention_button_goes_to_the_unread_mentions(app):
+    """A chat with unread mentions shows the mention button with their
+    number beside the scroll-down button. It goes to the oldest unread
+    mention, which is then read, then to the next one, and is hidden when
+    none is left."""
+    app.wait_until_logged_in()
+    app.open_chat(1006)
+    state = app.wait_for(
+        "Frank's chat at the bottom with two mentions",
+        lambda: (r := history_ids(app, 1006)) and 151 in r[1] and at_bottom(r[0])
+        and "corner" in r[0] and corner(r[0])[2] == 2 and r[0],
+    )
+    assert 10 not in [i for i, _ in state["messages"]], "the old mention is loaded"
+
+    for mention, left in ((10, 1), (100, 0)):
+        app.action("auto-history-action", "('scroll-to-mention', int64 0)")
+        app.wait_for(
+            f"the history at the mention {mention}",
+            lambda: (r := history_ids(app, 1006)) and r[0]["history"][1] == str(mention)
+            and mention in r[1] and r,
+        )
+        app.wait_for(
+            f"{left} unread mentions left",
+            lambda: (s := app.state()) and corner(s)[2] == left and s,
+        )
+
+    searches = app.requests("searchChatMessages")
+    assert searches and all(
+        r["request"]["filter"]["@type"] == "searchMessagesFilterUnreadMention"
+        for r in searches
+    ), searches
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1263,7 +1315,8 @@ TESTS = [
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
     ("scrolling-loads-older-messages", "long-read-chat.json", test_scrolling_loads_older_messages),
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
-    ("scroll-down-jumps-to-the-first-unread", "long-chat.json", test_scroll_down_jumps_to_the_first_unread),
+    ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
+    ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
     ("register-a-new-account", "registration.json", test_register_a_new_account),
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),

@@ -214,6 +214,17 @@ button.scroll-to-bottom {
   margin: 9px;
 }
 
+/* Above the scroll to the bottom, with the same look */
+button.scroll-to-mention {
+  margin-bottom: 0;
+  font-weight: bold;
+}
+
+/* Alone in the corner when the view is at the bottom */
+revealer.scroll-down-hidden {
+  margin-top: 9px;
+}
+
 messagebubble {
   background: white;
   border-radius: 15px;
