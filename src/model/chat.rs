@@ -137,6 +137,10 @@ mod imp {
         pub(super) unread_mention_count: Cell<i32>,
         #[property(get)]
         pub(super) unread_count: Cell<i32>,
+        /// The time in seconds after which the new messages of the chat are
+        /// deleted, or 0 if they aren't deleted automatically.
+        #[property(get)]
+        pub(super) message_auto_delete_time: Cell<i32>,
         #[property(get)]
         pub(super) draft_message: RefCell<Option<model::BoxedDraftMessage>>,
         #[property(get)]
@@ -234,6 +238,8 @@ impl Chat {
         );
         imp.unread_mention_count.set(td_chat.unread_mention_count);
         imp.unread_count.set(td_chat.unread_count);
+        imp.message_auto_delete_time
+            .set(td_chat.message_auto_delete_time);
         imp.draft_message
             .replace(td_chat.draft_message.map(model::BoxedDraftMessage));
         imp.notification_settings
@@ -300,6 +306,9 @@ impl Chat {
                 self.set_last_read_outbox_message_id(update.last_read_outbox_message_id);
             }
             ChatTitle(update) => self.set_title(update.title),
+            ChatMessageAutoDeleteTime(update) => {
+                self.set_message_auto_delete_time(update.message_auto_delete_time)
+            }
             ChatUnreadMentionCount(update) => {
                 self.set_unread_mention_count(update.unread_mention_count)
             }
@@ -436,6 +445,14 @@ impl Chat {
         }
         self.imp().block_list.replace(block_list);
         self.notify_block_list();
+    }
+
+    fn set_message_auto_delete_time(&self, time: i32) {
+        if self.message_auto_delete_time() == time {
+            return;
+        }
+        self.imp().message_auto_delete_time.set(time);
+        self.notify_message_auto_delete_time();
     }
 
     fn set_title(&self, title: String) {

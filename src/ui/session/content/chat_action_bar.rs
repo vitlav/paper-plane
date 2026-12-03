@@ -198,6 +198,8 @@ mod imp {
         pub(super) mute_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) action_bar_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) auto_delete_label: TemplateChild<gtk::Label>,
     }
 
     #[glib::object_subclass]
@@ -471,6 +473,16 @@ impl ChatActionBar {
                 self,
                 move |_, _| {
                     obj.update_reply_keyboard();
+                }
+            ),
+        );
+        chat_signal_group.connect_notify_local(
+            Some("message-auto-delete-time"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| {
+                    obj.update_auto_delete_notice();
                 }
             ),
         );
@@ -1584,6 +1596,29 @@ impl ChatActionBar {
                 },
             }
         }
+        self.update_auto_delete_notice();
+    }
+
+    /// The notice of how soon the messages are deleted, if it is shown.
+    pub(crate) fn auto_delete_notice(&self) -> Option<glib::GString> {
+        let label = &self.imp().auto_delete_label;
+        label.is_visible().then(|| label.label())
+    }
+
+    /// Shows how soon the messages are deleted above the composer, in a chat
+    /// whose messages are deleted automatically.
+    fn update_auto_delete_notice(&self) {
+        let imp = self.imp();
+        let time = self
+            .chat()
+            .map_or(0, |chat| chat.message_auto_delete_time());
+        let shown =
+            time > 0 && imp.action_bar_stack.visible_child_name().as_deref() == Some("entry");
+        if shown {
+            imp.auto_delete_label
+                .set_label(&strings::auto_delete_notice(time));
+        }
+        imp.auto_delete_label.set_visible(shown);
     }
 
     fn update_signal_groups(&self) {
