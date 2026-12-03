@@ -227,6 +227,7 @@ pub(crate) struct BoxedMessageReplyTo(pub(crate) MessageReplyTo);
 pub(crate) struct BoxedReplyMarkup(pub(crate) ReplyMarkup);
 
 /// The button of a bot next to the composer that opens its Mini App.
+#[cfg(feature = "mini-apps")]
 #[derive(Clone, Debug, PartialEq, glib::Boxed)]
 #[boxed_type(name = "BoxedBotMenuButton", nullable)]
 pub(crate) struct BoxedBotMenuButton(pub(crate) tdlib::types::BotMenuButton);

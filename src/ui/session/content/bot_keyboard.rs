@@ -69,6 +69,11 @@ fn window_of(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Window> {
 }
 
 fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
+    #[cfg(not(feature = "mini-apps"))]
+    if is_mini_app_link(uri) {
+        show_mini_apps_unavailable(widget);
+        return;
+    }
     gtk::UriLauncher::new(uri).launch(
         window_of(widget).as_ref(),
         gio::Cancellable::NONE,
@@ -78,6 +83,25 @@ fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
             }
         },
     );
+}
+
+#[cfg(not(feature = "mini-apps"))]
+fn is_mini_app_link(uri: &str) -> bool {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.strip_prefix("www.").unwrap_or(authority);
+    if !matches!(
+        (scheme, host),
+        ("https", "t.me" | "telegram.me") | ("http", "t.me" | "telegram.me")
+    ) {
+        return false;
+    }
+    let query = rest.split_once('?').map(|(_, query)| query).unwrap_or_default();
+    query.split(['&', '#']).any(|parameter| {
+        matches!(parameter.split('=').next(), Some("startapp" | "startattach"))
+    })
 }
 
 /// Opens `url` after the user confirmed it.
@@ -98,6 +122,11 @@ pub(crate) async fn confirm_and_open_url(widget: &impl IsA<gtk::Widget>, url: &s
 
 pub(crate) fn show_unsupported(widget: &impl IsA<gtk::Widget>) {
     utils::show_toast(widget, gettext("This button is not supported yet"));
+}
+
+#[cfg(not(feature = "mini-apps"))]
+pub(crate) fn show_mini_apps_unavailable(widget: &impl IsA<gtk::Widget>) {
+    utils::show_toast(widget, gettext("Mini Apps are not available in this build"));
 }
 
 /// Shows the answer of a bot to a callback query: an alert or a toast.
@@ -305,6 +334,7 @@ impl InlineKeyboard {
                 self.clipboard().set_text(&data.text);
                 utils::show_toast(self, gettext("Copied to clipboard"));
             }
+            #[cfg(feature = "mini-apps")]
             WebApp(data) => match message.bot_user() {
                 Some(bot) => {
                     let launch = super::mini_app::Launch::Chat(message.chat_());
@@ -312,6 +342,8 @@ impl InlineKeyboard {
                 }
                 None => show_unsupported(self),
             },
+            #[cfg(not(feature = "mini-apps"))]
+            WebApp(_) => show_mini_apps_unavailable(self),
             CallbackWithPassword(_) | Buy => show_unsupported(self),
             // TDLib 1.8.71: a button that does nothing.
             Disabled => {}
@@ -514,6 +546,16 @@ mod tests {
         assert_eq!(style_class(&Danger), Some("destructive-action"));
         assert_eq!(style_class(&Success), Some("success"));
         assert_eq!(style_class(&Link), Some("flat"));
+    }
+
+    #[cfg(not(feature = "mini-apps"))]
+    #[test]
+    fn mini_app_links_need_the_feature() {
+        assert!(is_mini_app_link("https://t.me/example?startapp=game"));
+        assert!(is_mini_app_link("https://www.telegram.me/example?startattach=data"));
+        assert!(!is_mini_app_link("https://t.me/example?start=chat"));
+        assert!(!is_mini_app_link("https://example.com/?startapp=game"));
+        assert!(!is_mini_app_link("https://t.me/example?start=chat&other=startapp"));
     }
 }
 

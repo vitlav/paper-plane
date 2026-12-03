@@ -59,3 +59,10 @@ option(
   value: 'system',
   description: 'Where tlottie, the renderer of animated stickers, comes from. "system" (default) links the system libtlottie found with pkg-config (offline); "bundled" builds tlottie into the binary from its git repository (needs network once, for example for "cargo fetch").'
 )
+
+option(
+  'mini-apps',
+  type: 'feature',
+  value: 'auto',
+  description: 'Build Mini Apps with WebKitGTK when available.'
+)

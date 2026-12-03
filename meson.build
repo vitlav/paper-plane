@@ -47,8 +47,12 @@ endif
 
 # The archive of deleted and edited messages (rusqlite, not bundled)
 dependency('sqlite3', version: '>= 3.34')
-# Mini Apps
-dependency('webkitgtk-6.0', version: '>= 2.44')
+mini_apps = get_option('mini-apps')
+webkit = dependency('webkitgtk-6.0', version: '>= 2.44', required: mini_apps)
+mini_apps_enabled = webkit.found()
+if mini_apps.enabled() and not mini_apps_enabled
+  error('Mini Apps were enabled but WebKitGTK 6.0 >= 2.44 was not found')
+endif
 
 glib_compile_resources = find_program('glib-compile-resources', required: true)
 glib_compile_schemas = find_program('glib-compile-schemas', required: true)
@@ -105,6 +109,8 @@ meson.add_dist_script(
 subdir('data')
 subdir('po')
 subdir('src')
+
+summary('Mini Apps', mini_apps_enabled ? 'enabled' : 'disabled', section: 'Features')
 
 gnome.post_install(
   gtk_update_icon_cache: true,

@@ -82,6 +82,7 @@ src/ui/session/contacts_window/mod.ui
 src/ui/session/contacts_window/row.blp
 src/ui/session/contacts_window/row.rs
 src/ui/session/content/background.rs
+src/ui/session/content/bot_keyboard.rs
 src/ui/session/content/chat_action_bar.blp
 src/ui/session/content/chat_action_bar.rs
 src/ui/session/content/chat_history.rs
@@ -134,6 +135,7 @@ src/ui/session/content/message_row/venue.blp
 src/ui/session/content/message_row/venue.rs
 src/ui/session/content/message_row/video.blp
 src/ui/session/content/message_row/video.rs
+src/ui/session/content/mini_app/mod.rs
 src/ui/session/content/mod.blp
 src/ui/session/content/mod.rs
 src/ui/session/content/send_media_window.blp

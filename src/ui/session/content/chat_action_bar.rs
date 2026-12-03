@@ -405,6 +405,7 @@ mod imp {
                 move |_, row| obj.activate_command_suggestion(row.index())
             ));
 
+            #[cfg(feature = "mini-apps")]
             self.bot_menu_button.connect_clicked(clone!(
                 #[weak]
                 obj,
@@ -1185,13 +1186,14 @@ impl ChatActionBar {
             _ => None,
         });
         if let Some(bot) = bot {
-            let handlers = vec![
-                bot.connect_bot_menu_button_notify(clone!(
-                    #[weak(rename_to = obj)]
-                    self,
-                    move |_| obj.update_bot_menu_button()
-                )),
-                bot.connect_bot_commands_notify(clone!(
+            let mut handlers = Vec::new();
+            #[cfg(feature = "mini-apps")]
+            handlers.push(bot.connect_bot_menu_button_notify(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_| obj.update_bot_menu_button()
+            )));
+            handlers.push(bot.connect_bot_commands_notify(clone!(
                     #[weak(rename_to = obj)]
                     self,
                     move |bot| obj.set_bot_commands(
@@ -1201,8 +1203,7 @@ impl ChatActionBar {
                             .map(|command| (bot.clone(), command))
                             .collect()
                     )
-                )),
-            ];
+                )));
             imp.menu_bot.replace(Some((bot.clone(), handlers)));
             self.set_bot_commands(
                 bot.bot_commands()
@@ -1366,6 +1367,8 @@ impl ChatActionBar {
 
     fn update_bot_menu_button(&self) {
         let imp = self.imp();
+        #[cfg(feature = "mini-apps")]
+        {
         let menu_button = imp
             .menu_bot
             .borrow()
@@ -1389,9 +1392,16 @@ impl ChatActionBar {
         imp.bot_commands_button.set_visible(
             !imp.bot_menu_button.is_visible() && !imp.bot_commands.borrow().is_empty(),
         );
+        }
+        #[cfg(not(feature = "mini-apps"))]
+        {
+            imp.bot_menu_button.set_visible(false);
+            imp.bot_commands_button.set_visible(!imp.bot_commands.borrow().is_empty());
+        }
     }
 
     /// Opens the Mini App of the menu button of the bot.
+    #[cfg(feature = "mini-apps")]
     fn open_bot_menu(&self) {
         let Some(chat) = self.chat() else {
             return;
@@ -1454,6 +1464,7 @@ impl ChatActionBar {
                     }
                 ));
             }
+            #[cfg(feature = "mini-apps")]
             WebApp(data) => match message.bot_user() {
                 Some(bot) => {
                     let launch = super::mini_app::Launch::Keyboard {
@@ -1469,6 +1480,8 @@ impl ChatActionBar {
                 }
                 None => bot_keyboard::show_unsupported(self),
             },
+            #[cfg(not(feature = "mini-apps"))]
+            WebApp(_) => bot_keyboard::show_mini_apps_unavailable(self),
             _ => bot_keyboard::show_unsupported(self),
         }
     }
@@ -1830,9 +1843,11 @@ pub(crate) fn gtk_check() {
         let bot = session.try_user(1370).unwrap();
         let bot_chat = add_private_chat(&session, 1370, 1370, "Bot");
 
+        bar.set_property("chat", &bot_chat);
+        #[cfg(feature = "mini-apps")]
+        {
         // Only bots that have one show it
         assert!(!imp.bot_menu_button.is_visible());
-        bar.set_property("chat", &bot_chat);
         assert!(!imp.bot_menu_button.is_visible());
         bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
             text: "Order 137".to_owned(),
@@ -1858,6 +1873,7 @@ pub(crate) fn gtk_check() {
         assert!(imp.bot_menu_button.is_visible());
         bot.set_bot_menu_button_for_test(None);
         assert!(!imp.bot_menu_button.is_visible());
+        }
 
         eprintln!("commands menu of bots in the composer");
         let command = |command: &str, description: &str| tdlib::types::BotCommand {
@@ -1881,6 +1897,8 @@ pub(crate) fn gtk_check() {
         assert_eq!(rows(&bar), 2);
         assert_eq!(imp.bot_commands.borrow()[1].1.command, "order");
 
+        #[cfg(feature = "mini-apps")]
+        {
         // The Mini App of the menu button takes the place of the commands
         bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
             text: "Open".to_owned(),
@@ -1890,6 +1908,7 @@ pub(crate) fn gtk_check() {
         assert!(!imp.bot_commands_button.is_visible());
         bot.set_bot_menu_button_for_test(None);
         assert!(imp.bot_commands_button.is_visible());
+        }
 
         // Another chat drops them
         bar.set_property("chat", &without_draft);

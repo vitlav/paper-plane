@@ -2,7 +2,9 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+#[cfg(feature = "mini-apps")]
 use std::collections::HashSet;
+#[cfg(feature = "mini-apps")]
 use std::path::PathBuf;
 
 use glib::clone;
@@ -57,6 +59,7 @@ mod imp {
         pub(super) archive_settings: OnceCell<gtk::gio::Settings>,
         /// The bots whose Mini Apps open without the warning about third
         /// parties (`updateTrustedMiniAppBots`).
+        #[cfg(feature = "mini-apps")]
         pub(super) trusted_mini_app_bots: RefCell<HashSet<i64>>,
     }
 
@@ -204,6 +207,7 @@ impl ClientStateSession {
     }
 
     /// Whether Telegram vouches for the Mini Apps of the bot.
+    #[cfg(feature = "mini-apps")]
     pub(crate) fn is_trusted_mini_app_bot(&self, bot_user_id: UserId) -> bool {
         self.imp()
             .trusted_mini_app_bots
@@ -214,6 +218,7 @@ impl ClientStateSession {
     /// The directory of the data the Mini Apps of a bot keep (cookies, local
     /// storage, cache). It is in the database directory of the session, so
     /// logging out removes it.
+    #[cfg(feature = "mini-apps")]
     pub(crate) fn mini_app_dir(&self, bot_user_id: UserId) -> PathBuf {
         utils::data_dir()
             .join(&self.client_().database_info().0.directory_base_name)
@@ -542,6 +547,7 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            #[cfg(feature = "mini-apps")]
             TrustedMiniAppBots(data) => {
                 self.imp()
                     .trusted_mini_app_bots
