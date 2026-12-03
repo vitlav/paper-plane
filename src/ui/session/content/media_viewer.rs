@@ -43,6 +43,13 @@ const PAGE_WINDOW: usize = 2;
 /// The duration of the animation that fades the background, in ms.
 const ANIMATION_DURATION: u32 = 250;
 
+/// How far a finger moves sideways before it counts as a swipe, in px.
+const SWIPE_THRESHOLD: f64 = 8.0;
+
+/// How far the pointer moves after a swipe before the navigation buttons
+/// show up again, in px.
+const POINTER_REVEAL_DISTANCE: f64 = 24.0;
+
 /// An item shown by the media viewer.
 #[derive(Debug, Clone)]
 pub(crate) enum ViewerItem {
@@ -278,6 +285,12 @@ mod imp {
         pub(super) open_generation: Cell<u64>,
         /// The API to keep track of the animation that fades the background.
         pub(super) fade_animation: OnceCell<adw::TimedAnimation>,
+        /// Whether the navigation buttons are hidden because the user
+        /// swipes through the media.
+        pub(super) buttons_hidden_by_swipe: Cell<bool>,
+        /// Where the pointer was when the buttons were hidden, the distance
+        /// it has to move from there to show them again.
+        pub(super) pointer_at_hide: Cell<Option<(f64, f64)>>,
     }
 
     #[glib::object_subclass]
@@ -378,6 +391,8 @@ mod imp {
                     obj.navigate(1);
                 }
             ));
+
+            obj.setup_swipe_detection();
 
             imp.carousel.connect_page_changed(clone!(
                 #[weak]
@@ -522,6 +537,8 @@ impl MediaViewer {
 
         imp.open_generation.set(imp.open_generation.get() + 1);
         imp.closed.set(false);
+        imp.buttons_hidden_by_swipe.set(false);
+        imp.pointer_at_hide.set(None);
         imp.is_fetching.set(false);
 
         // The shared playback is deliberately left alone here: stopping it
@@ -720,9 +737,111 @@ impl MediaViewer {
         let imp = self.imp();
         let count = imp.entries.borrow().len();
 
+        let shown = !imp.buttons_hidden_by_swipe.get();
         imp.previous_button
-            .set_visible(index > 0 || imp.has_more.get());
-        imp.next_button.set_visible(index + 1 < count);
+            .set_visible(shown && (index > 0 || imp.has_more.get()));
+        imp.next_button.set_visible(shown && index + 1 < count);
+    }
+
+    /// Hides the navigation buttons once the user swipes with a touchpad or
+    /// a finger, and shows them again when a mouse moves.
+    ///
+    /// The controllers only observe the events, the swipe itself is handled
+    /// by the carousel.
+    fn setup_swipe_detection(&self) {
+        let imp = self.imp();
+
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+        scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+        scroll.connect_scroll(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |controller, dx, dy| {
+                let is_touchpad = controller
+                    .current_event_device()
+                    .is_some_and(|d| d.source() == gdk::InputSource::Touchpad);
+                if is_touchpad && dx.abs() > dy.abs() {
+                    obj.hide_buttons_for_swipe();
+                }
+                glib::Propagation::Proceed
+            }
+        ));
+        imp.carousel.add_controller(scroll);
+
+        let drag = gtk::GestureDrag::new();
+        drag.set_touch_only(true);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        drag.connect_drag_update(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, dx, dy| {
+                if dx.abs() >= SWIPE_THRESHOLD && dx.abs() > dy.abs() {
+                    obj.hide_buttons_for_swipe();
+                }
+            }
+        ));
+        imp.carousel.add_controller(drag);
+
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_motion(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |controller, x, y| {
+                let is_touch = controller
+                    .current_event_device()
+                    .is_some_and(|d| d.source() == gdk::InputSource::Touchscreen);
+                if !is_touch {
+                    obj.handle_pointer_motion(x, y);
+                }
+            }
+        ));
+        self.add_controller(motion);
+    }
+
+    /// Hides the navigation buttons while the user swipes, if the carousel
+    /// can be swiped.
+    fn hide_buttons_for_swipe(&self) {
+        let imp = self.imp();
+
+        if !imp.carousel.is_interactive() || imp.buttons_hidden_by_swipe.get() {
+            return;
+        }
+
+        imp.buttons_hidden_by_swipe.set(true);
+        imp.pointer_at_hide.set(None);
+        self.update_navigation(imp.active_index.get());
+    }
+
+    /// Shows the navigation buttons again once the pointer moved far
+    /// enough since they were hidden.
+    fn handle_pointer_motion(&self, x: f64, y: f64) {
+        let imp = self.imp();
+
+        if !imp.buttons_hidden_by_swipe.get() {
+            return;
+        }
+
+        let Some((x0, y0)) = imp.pointer_at_hide.get() else {
+            // The first motion after the swipe only tells where the pointer
+            // rests.
+            imp.pointer_at_hide.set(Some((x, y)));
+            return;
+        };
+
+        if (x - x0).hypot(y - y0) >= POINTER_REVEAL_DISTANCE {
+            self.show_buttons_after_swipe();
+        }
+    }
+
+    /// Shows the navigation buttons hidden by a swipe.
+    fn show_buttons_after_swipe(&self) {
+        let imp = self.imp();
+
+        imp.buttons_hidden_by_swipe.set(false);
+        imp.pointer_at_hide.set(None);
+        self.update_navigation(imp.active_index.get());
     }
 
     /// Navigates to the next or previous item, if there is one.
@@ -1194,6 +1313,24 @@ pub(crate) fn gtk_check() {
         // Nothing before the oldest photo: navigating back stays.
         viewer.navigate(-1);
         assert_eq!(imp.active_index.get(), 0);
+
+        // A swipe hides the navigation buttons, and they stay hidden as
+        // the user swipes on.
+        viewer.hide_buttons_for_swipe();
+        assert!(!imp.next_button.is_visible());
+        viewer.update_navigation(1);
+        assert!(!imp.previous_button.is_visible());
+        assert!(!imp.next_button.is_visible());
+        viewer.update_navigation(0);
+        // Moving the mouse shows them again, but not the first motion,
+        // which only tells where the pointer rests.
+        viewer.handle_pointer_motion(100.0, 100.0);
+        assert!(!imp.next_button.is_visible());
+        viewer.handle_pointer_motion(105.0, 100.0);
+        assert!(!imp.next_button.is_visible());
+        viewer.handle_pointer_motion(100.0 + POINTER_REVEAL_DISTANCE, 100.0);
+        assert!(!imp.previous_button.is_visible());
+        assert!(imp.next_button.is_visible());
         viewer.close();
     });
 
@@ -1217,6 +1354,9 @@ pub(crate) fn gtk_check() {
         // A downloaded photo shows the zoom buttons.
         assert!(imp.zoom_box.is_visible());
         assert!(imp.carousel.is_interactive());
+        // Unzoomed, the scrolled window of the page lets the swipes through
+        // to the carousel.
+        assert!(!page.scrolls_photo());
 
         // Zoomed in, the carousel does not swipe, so dragging scrolls.
         viewer
@@ -1224,6 +1364,10 @@ pub(crate) fn gtk_check() {
             .unwrap();
         assert_eq!(page.zoom(), ZOOM_STEP);
         assert!(!imp.carousel.is_interactive());
+        assert!(page.scrolls_photo());
+        // Zoomed in, a swipe scrolls the photo: the buttons stay.
+        viewer.hide_buttons_for_swipe();
+        assert!(!imp.buttons_hidden_by_swipe.get());
         viewer
             .activate_action("media-viewer.zoom-out", None)
             .unwrap();
@@ -1241,6 +1385,7 @@ pub(crate) fn gtk_check() {
             .unwrap();
         assert_eq!(page.zoom(), 1.0);
         assert!(imp.carousel.is_interactive());
+        assert!(!page.scrolls_photo());
         viewer.close();
     });
 }

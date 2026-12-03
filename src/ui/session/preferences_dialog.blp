@@ -41,6 +41,24 @@ template $PaplPreferencesDialog : Adw.PreferencesDialog {
     }
 
     Adw.PreferencesGroup {
+      title: _("Forums");
+
+      Adw.ComboRow forum_topics_position_row {
+        title: _("Topics in an Open Topic");
+        subtitle: _("Where the other topics are shown to switch to them");
+
+        model: StringList {
+          strings [
+            _("Automatic"),
+            _("Left"),
+            _("Top"),
+            _("Hidden"),
+          ]
+        };
+      }
+    }
+
+    Adw.PreferencesGroup {
       title: _("Media");
 
       Adw.ActionRow {

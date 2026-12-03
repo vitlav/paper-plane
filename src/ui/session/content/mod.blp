@@ -46,8 +46,22 @@ template $Content : Adw.Bin {
         tag: "history";
         title: _("Messages");
 
-        child: $PaplChatHistory chat_history {
-          chat: bind template.chat;
+        // The topics of a forum are shown beside its messages, as icons at
+        // the top when the view is narrow, see PaplChatHistory.
+        child: Adw.BreakpointBin {
+          width-request: 300;
+          height-request: 200;
+
+          child: $PaplChatHistory chat_history {
+            chat: bind template.chat;
+          };
+
+          Adw.Breakpoint {
+            condition ("max-width: 640sp")
+            setters {
+              chat_history.narrow: true;
+            }
+          }
         };
       }
     }

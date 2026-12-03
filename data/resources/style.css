@@ -214,6 +214,17 @@ button.scroll-to-bottom {
   margin: 9px;
 }
 
+/* Above the scroll to the bottom, with the same look */
+button.scroll-to-mention {
+  margin-bottom: 0;
+  font-weight: bold;
+}
+
+/* Alone in the corner when the view is at the bottom */
+revealer.scroll-down-hidden {
+  margin-top: 9px;
+}
+
 messagebubble {
   background: white;
   border-radius: 15px;
@@ -913,4 +924,24 @@ audioplayerbar progressbar progress {
   .scroll-to-bottom {
     box-shadow: 0 0 0 1px @borders;
   }
+}
+
+/* The topics of a forum beside the messages of a topic */
+forumtopicsbar.horizontal listview {
+  padding: 3px 6px;
+}
+
+forumtopicsbar.horizontal listview > row {
+  margin: 0 2px;
+  padding: 3px 6px;
+}
+
+forumtopicsbar.vertical listview > row {
+  padding: 6px;
+}
+
+forumtopicsbar .topic-badge {
+  font-size: x-small;
+  padding: 0 4px;
+  margin: -4px -6px 0 0;
 }

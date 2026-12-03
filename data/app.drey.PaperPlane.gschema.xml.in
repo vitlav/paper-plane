@@ -77,5 +77,16 @@
       <summary>Keep Messages For</summary>
       <description>The number of days the copies of messages are kept after they were last seen or deleted. 0 keeps them forever.</description>
     </key>
+    <key name="forum-topics-position" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="left"/>
+        <choice value="top"/>
+        <choice value="hidden"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Forum Topics Position</summary>
+      <description>Where the other topics of a forum are shown while a topic is open: "auto" shows them on the left with their names when there is room, and as icons at the top otherwise.</description>
+    </key>
   </schema>
 </schemalist>

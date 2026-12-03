@@ -96,6 +96,10 @@ pub struct ChatSpec {
     /// minute apart, with the ids before theirs.
     #[serde(default)]
     pub filler: i64,
+    /// The incoming messages (of `messages` or of the filler) that mention
+    /// the user of the session, who has not seen them yet.
+    #[serde(default)]
+    pub mentions: Vec<i64>,
     /// Makes the chat a forum supergroup (`with` names it, its id is the
     /// chat id) whose messages are split into topics.
     #[serde(default)]
@@ -362,6 +366,8 @@ pub fn forum_supergroup(chat_id: i64) -> types::Supergroup {
         verification_status: None,
         has_direct_messages_group: false,
         has_forum_tabs: false,
+        #[cfg(tdlib_1_8_71)]
+        has_forum_sidebar: false,
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,
@@ -665,6 +671,7 @@ pub fn unlisted_chat(person: &Person) -> types::Chat {
         unread: 0,
         messages: vec![],
         filler: 0,
+        mentions: vec![],
         forum: None,
     };
     let mut chat = private_chat(&spec, 0);
@@ -865,6 +872,7 @@ pub fn matches_search_filter(message: &types::Message, filter: &str) -> bool {
         "searchMessagesFilterDocument" => matches!(message.content, C::MessageDocument(_)),
         "searchMessagesFilterVoiceNote" => matches!(message.content, C::MessageVoiceNote(_)),
         "searchMessagesFilterAudio" => matches!(message.content, C::MessageAudio(_)),
+        "searchMessagesFilterUnreadMention" => message.contains_unread_mention,
         "searchMessagesFilterUrl" => match &message.content {
             C::MessageText(data) => !data.text.entities.is_empty() || data.link_preview.is_some(),
             _ => false,

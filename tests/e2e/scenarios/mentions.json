@@ -1,0 +1,14 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "chats": [
+    {
+      "with": { "id": 1006, "name": "Frank Example" },
+      "filler": 150,
+      "mentions": [10, 100],
+      "messages": [
+        { "id": 151, "text": "The newest message from Frank", "ago": 30 }
+      ]
+    }
+  ]
+}

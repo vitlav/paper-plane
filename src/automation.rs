@@ -199,6 +199,19 @@ impl Application {
                 None => log::warn!("auto-set-boolean: missing parameters"),
             },
         );
+        self.add_auto_action(
+            "auto-set-string",
+            Some(glib::VariantTy::new("(ss)").unwrap()),
+            |_, p| match p.and_then(|p| p.get::<(String, String)>()) {
+                Some((key, value)) => {
+                    let settings = gio::Settings::new(config::APP_ID);
+                    if let Err(e) = settings.set_string(&key, &value) {
+                        log::warn!("auto-set-string: {e}");
+                    }
+                }
+                None => log::warn!("auto-set-string: missing parameters"),
+            },
+        );
         self.add_auto_action("auto-close-window", None, |app, _| {
             // As the window's close button does
             if let Some(window) = app.auto_window() {
@@ -569,6 +582,9 @@ impl Application {
             if let Some(topic) = history.as_ref().and_then(|h| h.topic()) {
                 out.push_str(&format!("open-topic\t{}\t{}\n", topic.id(), topic.name()));
             }
+            if let Some((position, names)) = history.as_ref().and_then(|h| h.topics_bar()) {
+                out.push_str(&format!("topics-bar\t{position}\t{names}\n"));
+            }
             if let Some(view) = self
                 .auto_window()
                 .and_then(|w| descendant::<ui::Content>(w.upcast_ref()))
@@ -715,8 +731,8 @@ impl Application {
             out.push_str(&format!("deleted-rows\t{deleted_rows}\n"));
             out.push_str(&format!("pictures\t{pictures}\n"));
             out.push_str(&format!("download-offers\t{downloads}\n"));
-            if let Some(scrolled) = descendant::<gtk::ScrolledWindow>(history.upcast_ref()) {
-                let adj = scrolled.vadjustment();
+            {
+                let adj = history.scrolled_window().vadjustment();
                 out.push_str(&format!(
                     "scroll\t{}\t{}\t{}\n",
                     adj.value(),
@@ -724,6 +740,10 @@ impl Application {
                     adj.upper()
                 ));
             }
+            // The corner buttons: whether scroll-down is shown, its unread
+            // count, and the unread mentions of the mention button.
+            let (scroll_down, unread, mentions) = history.corner_buttons();
+            out.push_str(&format!("corner\t{scroll_down}\t{unread}\t{mentions}\n"));
             for reply in replies {
                 out.push_str(&format!("reply\t{reply}\n"));
             }
@@ -745,7 +765,7 @@ impl Application {
         let Some(scrolled) = self
             .auto_window()
             .and_then(|w| descendant::<ui::ChatHistory>(w.upcast_ref()))
-            .and_then(|history| descendant::<gtk::ScrolledWindow>(history.upcast_ref()))
+            .map(|history| history.scrolled_window())
         else {
             log::warn!("auto-scroll: no chat history");
             return;
@@ -755,8 +775,8 @@ impl Application {
     }
 
     /// Activates an action of the chat history, as its buttons do:
-    /// `scroll-down` (the message id is ignored), `jump-to-message` or
-    /// `reply`.
+    /// `scroll-down` and `scroll-to-mention` (the message id is ignored),
+    /// `jump-to-message` or `reply`.
     fn auto_history_action(&self, name: &str, message_id: i64) {
         let Some(history) = self
             .auto_window()
