@@ -665,6 +665,57 @@ impl Engine {
                 self.emit(client_id, stickers, extra);
             }
             "sendMessage" => self.send_message(client_id, request, extra),
+            // A group without bots, nor anything else of interest.
+            "getSupergroupFullInfo" => {
+                let info = enums::SupergroupFullInfo::SupergroupFullInfo(types::SupergroupFullInfo {
+                    photo: None,
+                    #[cfg(tdlib_1_8_69)]
+                    community_id: 0,
+                    description: String::new(),
+                    member_count: 137,
+                    administrator_count: 0,
+                    restricted_count: 0,
+                    banned_count: 0,
+                    linked_chat_id: 0,
+                    direct_messages_chat_id: 0,
+                    slow_mode_delay: 0,
+                    slow_mode_delay_expires_in: 0.0,
+                    can_enable_paid_messages: false,
+                    can_enable_paid_reaction: false,
+                    can_get_members: true,
+                    has_hidden_members: false,
+                    can_hide_members: false,
+                    can_set_sticker_set: false,
+                    can_set_location: false,
+                    can_get_statistics: false,
+                    can_get_revenue_statistics: false,
+                    can_get_star_revenue_statistics: false,
+                    can_send_gift: false,
+                    can_toggle_aggressive_anti_spam: false,
+                    is_all_history_available: true,
+                    can_have_sponsored_messages: false,
+                    has_aggressive_anti_spam_enabled: false,
+                    has_paid_media_allowed: false,
+                    has_pinned_stories: false,
+                    gift_count: 0,
+                    my_boost_count: 0,
+                    unrestrict_boost_count: 0,
+                    outgoing_paid_message_star_count: 0,
+                    sticker_set_id: 0,
+                    custom_emoji_sticker_set_id: 0,
+                    location: None,
+                    invite_link: None,
+                    guard_bot_user_id: 0,
+                    bot_commands: vec![],
+                    bot_verification: None,
+                    main_profile_tab: None,
+                    #[cfg(tdlib_1_8_69)]
+                    share_theme: None,
+                    upgraded_from_basic_group_id: 0,
+                    upgraded_from_max_message_id: 0,
+                });
+                self.emit(client_id, info, extra);
+            }
             "getForumTopics" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 // All the topics are on the first page.

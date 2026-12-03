@@ -13,6 +13,10 @@ use crate::config;
 use crate::ui;
 use crate::utils;
 
+/// The values of the `forum-topics-position` setting, in the order of the
+/// preferences row.
+const FORUM_TOPICS_POSITIONS: [&str; 4] = ["auto", "left", "top", "hidden"];
+
 /// The number of bytes in a megabyte.
 const MIB: u64 = 1024 * 1024;
 
@@ -29,6 +33,8 @@ mod imp {
         pub(super) follow_system_colors_switch: TemplateChild<gtk::Switch>,
         #[template_child]
         pub(super) dark_theme_switch: TemplateChild<gtk::Switch>,
+        #[template_child]
+        pub(super) forum_topics_position_row: TemplateChild<adw::ComboRow>,
         #[template_child]
         pub(super) auto_download_media_switch: TemplateChild<gtk::Switch>,
         #[template_child]
@@ -220,6 +226,29 @@ impl PreferencesDialog {
             )
             .build();
 
+        // Where the topics of a forum are shown, in the order of the row.
+        settings
+            .bind(
+                "forum-topics-position",
+                &*imp.forum_topics_position_row,
+                "selected",
+            )
+            .mapping(|variant, _| {
+                let value = variant.get::<String>()?;
+                let index = FORUM_TOPICS_POSITIONS
+                    .iter()
+                    .position(|position| *position == value)
+                    .unwrap_or(0);
+                Some((index as u32).to_value())
+            })
+            .set_mapping(|value, _| {
+                let index = value.get::<u32>().ok()? as usize;
+                FORUM_TOPICS_POSITIONS
+                    .get(index)
+                    .map(|position| position.to_variant())
+            })
+            .build();
+
         // Media download settings handling
         settings
             .bind(
@@ -315,11 +344,7 @@ impl PreferencesDialog {
                 &*imp.archive_retention_spin,
                 "value",
             )
-            .mapping(|variant, _| {
-                variant
-                    .get::<u32>()
-                    .map(|days| f64::from(days).to_value())
-            })
+            .mapping(|variant, _| variant.get::<u32>().map(|days| f64::from(days).to_value()))
             .set_mapping(|value, _| {
                 value
                     .get::<f64>()
@@ -432,7 +457,10 @@ impl PreferencesDialog {
                 "The copies of deleted messages and the earlier versions of edited messages will be removed. This cannot be undone.",
             ))
             .build();
-        dialog.add_responses(&[("cancel", &gettext("_Cancel")), ("remove", &gettext("_Remove"))]);
+        dialog.add_responses(&[
+            ("cancel", &gettext("_Cancel")),
+            ("remove", &gettext("_Remove")),
+        ]);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
         dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);

@@ -71,77 +71,110 @@
         <child type="top">
           <object class="PaplAudioPlayerBar"/>
         </child>
+        <!-- The other topics of a forum, at the top -->
+        <child type="top">
+          <object class="PaplForumTopicsBar" id="top_topics_bar">
+            <property name="visible">False</property>
+            <property name="orientation">horizontal</property>
+            <property name="show-names">False</property>
+            <binding name="chat">
+              <lookup name="chat">PaplChatHistory</lookup>
+            </binding>
+            <property name="topic" bind-source="PaplChatHistory"
+              bind-property="topic" bind-flags="sync-create"/>
+          </object>
+        </child>
         <property name="content">
-          <object class="GtkOverlay">
-            <child type="overlay">
-              <object class="GtkRevealer">
-                <property name="transition-type">slide-up</property>
-                <property name="reveal-child" bind-source="PaplChatHistory"
-                  bind-property="sticky" bind-flags="sync-create|invert-boolean"/>
-                <property name="valign">end</property>
-                <property name="halign">end</property>
-                <child>
-                  <object class="GtkOverlay">
-                    <child type="overlay">
-                      <object class="GtkLabel">
-                        <property name="halign">center</property>
-                        <property name="valign">start</property>
-                        <property name="ellipsize">middle</property>
-                        <binding name="label">
-                          <lookup name="unread-count" type="Chat">
-                            <lookup name="chat">PaplChatHistory</lookup>
-                          </lookup>
-                        </binding>
-                        <binding name="visible">
-                          <lookup name="unread-count" type="Chat">
-                            <lookup name="chat">PaplChatHistory</lookup>
-                          </lookup>
-                        </binding>
-                        <style>
-                          <class name="unread-count"/>
-                        </style>
-                      </object>
-                    </child>
+          <object class="GtkBox">
+            <!-- The other topics of a forum, on the left -->
+            <child>
+              <object class="PaplForumTopicsBar" id="side_topics_bar">
+                <property name="visible">False</property>
+                <binding name="chat">
+                  <lookup name="chat">PaplChatHistory</lookup>
+                </binding>
+                <property name="topic" bind-source="PaplChatHistory"
+                  bind-property="topic" bind-flags="sync-create"/>
+              </object>
+            </child>
+            <child>
+              <object class="GtkSeparator">
+                <property name="visible" bind-source="side_topics_bar"
+                  bind-property="visible" bind-flags="sync-create"/>
+              </object>
+            </child>
+            <child>
+              <object class="GtkOverlay">
+                <property name="hexpand">True</property>
+                <child type="overlay">
+                  <object class="GtkRevealer">
+                    <property name="transition-type">slide-up</property>
+                    <property name="reveal-child" bind-source="PaplChatHistory"
+                      bind-property="sticky" bind-flags="sync-create|invert-boolean"/>
+                    <property name="valign">end</property>
+                    <property name="halign">end</property>
                     <child>
-                      <object class="GtkButton">
-                        <property name="halign">center</property>
-                        <property name="valign">end</property>
-                        <property name="icon-name">go-down-symbolic</property>
-                        <property name="action-name">chat-history.scroll-down</property>
-                        <accessibility>
-                          <property name="label" translatable="yes">Scroll to bottom</property>
-                        </accessibility>
-                        <style>
-                          <class name="circular"/>
-                          <class name="opaque"/>
-                          <class name="scroll-to-bottom"/>
-                        </style>
+                      <object class="GtkOverlay">
+                        <child type="overlay">
+                          <object class="GtkLabel">
+                            <property name="halign">center</property>
+                            <property name="valign">start</property>
+                            <property name="ellipsize">middle</property>
+                            <binding name="label">
+                              <lookup name="unread-count" type="Chat">
+                                <lookup name="chat">PaplChatHistory</lookup>
+                              </lookup>
+                            </binding>
+                            <binding name="visible">
+                              <lookup name="unread-count" type="Chat">
+                                <lookup name="chat">PaplChatHistory</lookup>
+                              </lookup>
+                            </binding>
+                            <style>
+                              <class name="unread-count"/>
+                            </style>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkButton">
+                            <property name="halign">center</property>
+                            <property name="valign">end</property>
+                            <property name="icon-name">go-down-symbolic</property>
+                            <property name="action-name">chat-history.scroll-down</property>
+                            <accessibility>
+                              <property name="label" translatable="yes">Scroll to bottom</property>
+                            </accessibility>
+                            <style>
+                              <class name="circular"/>
+                              <class name="opaque"/>
+                              <class name="scroll-to-bottom"/>
+                            </style>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>
                 </child>
-              </object>
-            </child>
-            <child>
-              <object class="PaplContentBackground" id="background">
-                <property name="vexpand">True</property>
-                <property name="child">
-                  <object class="GtkScrolledWindow" id="scrolled_window">
-                    <property name="hscrollbar-policy">never</property>
+                <child>
+                  <object class="PaplContentBackground" id="background">
+                    <property name="vexpand">True</property>
                     <property name="child">
-                      <object class="AdwClampScrollable">
-                        <property name="maximum-size">800</property>
-                        <property name="tightening-threshold">600</property>
-                        <property name="vscroll-policy">natural</property>
+                      <object class="GtkScrolledWindow" id="scrolled_window">
+                        <property name="hscrollbar-policy">never</property>
                         <property name="child">
-                          <object class="GtkListView" id="list_view">
-                            <property name="valign">end</property>
-                            <style>
-                              <class name="chat-history"/>
-                            </style>
-                            <property name="factory">
-                              <object class="GtkBuilderListItemFactory">
-                                <property name="bytes"><![CDATA[
+                          <object class="AdwClampScrollable">
+                            <property name="maximum-size">800</property>
+                            <property name="tightening-threshold">600</property>
+                            <property name="vscroll-policy">natural</property>
+                            <property name="child">
+                              <object class="GtkListView" id="list_view">
+                                <property name="valign">end</property>
+                                <style>
+                                  <class name="chat-history"/>
+                                </style>
+                                <property name="factory">
+                                  <object class="GtkBuilderListItemFactory">
+                                    <property name="bytes"><![CDATA[
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <template class="GtkListItem">
@@ -156,6 +189,8 @@
   </template>
 </interface>
                         ]]></property>
+                                  </object>
+                                </property>
                               </object>
                             </property>
                           </object>
@@ -163,7 +198,7 @@
                       </object>
                     </property>
                   </object>
-                </property>
+                </child>
               </object>
             </child>
           </object>

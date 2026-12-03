@@ -362,6 +362,8 @@ pub fn forum_supergroup(chat_id: i64) -> types::Supergroup {
         verification_status: None,
         has_direct_messages_group: false,
         has_forum_tabs: false,
+        #[cfg(tdlib_1_8_71)]
+        has_forum_sidebar: false,
         restriction_info: None,
         paid_message_star_count: 0,
         active_story_state: None,
