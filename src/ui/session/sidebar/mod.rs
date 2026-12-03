@@ -133,7 +133,7 @@ mod imp {
                 let id = manager.connect_active_proxy_id_notify(clone!(
                     #[weak]
                     obj,
-                    move |manager| { obj.update_shield_styling(manager.active_proxy_id() != 0) }
+                    move |manager| obj.update_shield_styling(manager.active_proxy_id() != 0)
                 ));
                 obj.update_shield_styling(manager.active_proxy_id() != 0);
                 self.proxy_handler.replace(Some((manager.downgrade(), id)));
