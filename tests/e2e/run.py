@@ -781,6 +781,58 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     app.assert_all_requests_supported()
 
 
+def test_new_group_and_channel(app):
+    """A group is created with the chosen contacts and a channel with its
+    description, from the dialog of the main menu; each new chat is opened.
+    A contact whose privacy settings do not allow it is not added, and the
+    app does not fail on it."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+
+    app.action("auto-new-chat", "'group'")
+    app.wait_for(
+        "the contacts in the dialog",
+        lambda: app.state().get("new-chat") == ["Group", "members", "true"],
+    )
+    assert app.requests("getContacts"), "the contacts were not fetched"
+    app.action("auto-new-chat-create", "('  Team  ', '', [int64 1002, 1003])")
+    state = app.wait_for(
+        "the new group opened",
+        lambda: (s := app.state()).get("open-chat", [None, None])[1] == "Team"
+        and "new-chat" not in s
+        and s,
+    )
+    # Carol's privacy settings keep her out, which the user is told.
+    app.wait_for(
+        "the toast about Carol",
+        lambda: "Carol Example was not added" in "".join(app.state().get("toast", [])),
+    )
+    created = app.requests("createNewBasicGroupChat")
+    assert len(created) == 1, created
+    assert created[0]["request"]["title"] == "Team", created
+    assert created[0]["request"]["user_ids"] == [1002, 1003], created
+    assert any(r[1] == "Team" for r in app.chat_rows()), "the group is not in the chat list"
+
+    app.action("auto-new-chat", "'channel'")
+    app.wait_for(
+        "the channel dialog",
+        lambda: (app.state().get("new-chat") or [None])[:2] == ["Channel", "details"],
+    )
+    app.action("auto-new-chat-create", "('News', 'What is new', @ax [])")
+    app.wait_for(
+        "the new channel opened",
+        lambda: app.state().get("open-chat", [None, None])[1] == "News",
+    )
+    created = app.requests("createNewSupergroupChat")
+    assert len(created) == 1, created
+    request = created[0]["request"]
+    assert request["title"] == "News" and request["description"] == "What is new", request
+    assert request["is_channel"] is True and request["is_forum"] is False, request
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_register_a_new_account(app):
     """A new account is registered with the name typed in (c7e6d966)."""
     app.wait_for("the application on the bus", app._registered)
@@ -1318,6 +1370,7 @@ TESTS = [
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
+    ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
     ("register-a-new-account", "registration.json", test_register_a_new_account),
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),
     ("quits-although-tdlib-hangs-at-exit", "hang-at-exit.json", test_quits_although_tdlib_hangs_at_exit),

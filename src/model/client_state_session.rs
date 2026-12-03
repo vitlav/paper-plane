@@ -367,6 +367,49 @@ impl ClientStateSession {
         })
     }
 
+    /// Creates a basic group named `title` with the users of `user_ids`,
+    /// which may be empty. Returns the id of the new chat and the users that
+    /// could not be added (their privacy settings do not allow it).
+    ///
+    /// TDLib sends the `updateNewChat` of the chat before the result.
+    pub(crate) async fn create_group(
+        &self,
+        title: String,
+        user_ids: Vec<UserId>,
+    ) -> Result<(ChatId, Vec<UserId>), tdlib::types::Error> {
+        let tdlib::enums::CreatedBasicGroupChat::CreatedBasicGroupChat(created) =
+            tdlib::functions::create_new_basic_group_chat(user_ids, title, 0, self.client_().id())
+                .await?;
+        let failed = created
+            .failed_to_add_members
+            .failed_to_add_members
+            .into_iter()
+            .map(|member| member.user_id)
+            .collect();
+        Ok((created.chat_id, failed))
+    }
+
+    /// Creates a channel named `title` with the (possibly empty)
+    /// `description`. Returns the id of the new chat.
+    pub(crate) async fn create_channel(
+        &self,
+        title: String,
+        description: String,
+    ) -> Result<ChatId, tdlib::types::Error> {
+        let tdlib::enums::Chat::Chat(chat) = tdlib::functions::create_new_supergroup_chat(
+            title,
+            false,
+            true,
+            description,
+            None,
+            0,
+            false,
+            self.client_().id(),
+        )
+        .await?;
+        Ok(chat.id)
+    }
+
     fn set_private_chats_notification_settings(
         &self,
         settings: model::BoxedScopeNotificationSettings,

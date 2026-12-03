@@ -316,6 +316,24 @@ impl Application {
         self.add_auto_action("auto-download-media", None, |app, _| {
             app.auto_download_media()
         });
+        self.add_auto_action(
+            "auto-new-chat",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()).as_deref() {
+                Some(kind @ ("group" | "channel")) => app.auto_new_chat(kind),
+                _ => log::warn!("auto-new-chat: the kind is group or channel"),
+            },
+        );
+        self.add_auto_action(
+            "auto-new-chat-create",
+            Some(glib::VariantTy::new("(ssax)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(String, String, Vec<i64>)>()) {
+                Some((title, description, members)) => {
+                    app.auto_new_chat_create(&title, &description, &members)
+                }
+                None => log::warn!("auto-new-chat-create: missing parameters"),
+            },
+        );
         self.add_auto_action("auto-search", Some(glib::VariantTy::STRING), |app, p| {
             if let Some(query) = p.and_then(|p| p.get::<String>()) {
                 app.auto_search(&query);
@@ -756,6 +774,26 @@ impl Application {
                 out.push_str(&format!("search\t{name}\n"));
             }
         }
+        if let Some(window) = self.auto_window() {
+            walk(window.upcast_ref(), &mut |widget| {
+                if widget.type_().name() == "AdwToastWidget" {
+                    let texts: Vec<String> = descendants::<gtk::Label>(widget)
+                        .iter()
+                        .map(|label| label.label().to_string())
+                        .filter(|text| !text.is_empty())
+                        .collect();
+                    out.push_str(&format!("toast\t{}\n", texts.join("\t")));
+                }
+            });
+        }
+        if let Some(dialog) = self.new_chat_dialog() {
+            out.push_str(&format!(
+                "new-chat\t{:?}\t{}\t{}\n",
+                dialog.kind(),
+                dialog.page().unwrap_or_default(),
+                dialog.contacts_loaded()
+            ));
+        }
         write_artifact("state.txt", out.as_bytes());
     }
 
@@ -837,6 +875,49 @@ impl Application {
                 format!("me\t{me}\neveryone\t{everyone}\n").as_bytes(),
             );
         });
+    }
+
+    /// Opens the dialog that creates a `group` or a `channel`, as the
+    /// items of the main menu do; its state is in state.txt.
+    fn auto_new_chat(&self, kind: &str) {
+        let Some(session) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Session>(w.upcast_ref()))
+        else {
+            log::warn!("auto-new-chat: no session");
+            return;
+        };
+        if let Err(e) = session.activate_action(&format!("session.new-{kind}"), None) {
+            log::warn!("auto-new-chat: {e}");
+        }
+    }
+
+    fn new_chat_dialog(&self) -> Option<ui::NewChatDialog> {
+        self.auto_window()
+            .and_then(|w| descendant::<ui::NewChatDialog>(w.upcast_ref()))
+    }
+
+    /// Chooses the `members` of a new group, fills in the name and the
+    /// description and creates the chat, as the user does in the dialog.
+    fn auto_new_chat_create(&self, title: &str, description: &str, members: &[i64]) {
+        let Some(dialog) = self.new_chat_dialog() else {
+            log::warn!("auto-new-chat-create: no dialog");
+            return;
+        };
+        for id in members {
+            if !dialog.toggle_member(*id) {
+                log::warn!("auto-new-chat-create: {id} is not a contact");
+            }
+        }
+        if dialog.page().as_deref() == Some("members") {
+            if let Err(e) = dialog.activate_action("new-chat.next", None) {
+                log::warn!("auto-new-chat-create: {e}");
+            }
+        }
+        dialog.set_details(title, description);
+        if let Err(e) = dialog.activate_action("new-chat.create", None) {
+            log::warn!("auto-new-chat-create: {e}");
+        }
     }
 
     /// Searches for `query` in the sidebar; the results are in state.txt.

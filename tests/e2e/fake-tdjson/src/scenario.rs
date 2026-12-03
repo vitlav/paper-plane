@@ -41,6 +41,10 @@ pub struct Scenario {
     /// or delete their messages.
     #[serde(default)]
     pub remote: Vec<RemoteEvent>,
+    /// Users whose privacy settings do not let them be added to groups:
+    /// createNewBasicGroupChat creates the group without them.
+    #[serde(default)]
+    pub uninvitable: Vec<i64>,
 }
 
 /// Edits and deletions by somebody else, played once the user sent the
@@ -337,6 +341,74 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         text_composition_parameters: None,
         client_data: String::new(),
     }
+}
+
+/// A chat of `type_` named `title` created by the user, without positions
+/// (see [`main_position`]).
+fn created_chat(id: i64, type_: enums::ChatType, title: &str) -> types::Chat {
+    let spec = ChatSpec {
+        with: Person {
+            id,
+            name: title.to_owned(),
+            channel: false,
+        },
+        unread: 0,
+        messages: vec![],
+        filler: 0,
+        mentions: vec![],
+        forum: None,
+    };
+    let mut chat = private_chat(&spec, 0);
+    chat.r#type = type_;
+    chat
+}
+
+/// The status of the user in a chat the user created.
+fn creator() -> enums::ChatMemberStatus {
+    enums::ChatMemberStatus::Creator(types::ChatMemberStatusCreator {
+        is_anonymous: false,
+        is_member: true,
+    })
+}
+
+/// A basic group the user created with `member_count` members (the user
+/// included), and its chat; the chat id is the negated group id.
+pub fn new_basic_group(id: i64, title: &str, member_count: i32) -> (types::BasicGroup, types::Chat) {
+    let group = types::BasicGroup {
+        id,
+        member_count,
+        status: creator(),
+        is_active: true,
+        upgraded_to_supergroup_id: 0,
+    };
+    let chat = created_chat(
+        -id,
+        enums::ChatType::BasicGroup(types::ChatTypeBasicGroup { basic_group_id: id }),
+        title,
+    );
+    (group, chat)
+}
+
+/// A channel the user created, and its chat; the chat id is the negated
+/// supergroup id.
+pub fn new_channel(id: i64, title: &str) -> (types::Supergroup, types::Chat) {
+    let person = Person {
+        id,
+        name: title.to_owned(),
+        channel: true,
+    };
+    let (mut supergroup, _) = channel(&person);
+    supergroup.member_count = 1;
+    supergroup.status = creator();
+    let chat = created_chat(
+        -id,
+        enums::ChatType::Supergroup(types::ChatTypeSupergroup {
+            supergroup_id: id,
+            is_channel: true,
+        }),
+        title,
+    );
+    (supergroup, chat)
 }
 
 /// The supergroup of a forum chat; its id is the negated chat id.
