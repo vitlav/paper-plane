@@ -537,6 +537,13 @@ impl MediaVideoTile {
     fn toggle_playback(&self) {
         let imp = self.imp();
 
+        // The visibility is only recomputed on scrolling and on allocation
+        // while mapped; a tile allocated before it was mapped in a chat
+        // that is not scrolled afterwards would still count as hidden.
+        if self.is_mapped() {
+            self.update_visible_on_screen();
+        }
+
         if imp.media.borrow().is_none() {
             // The video has not been decoded yet. Create the stream and
             // start playback as soon as it is ready. Requested after the
@@ -669,16 +676,15 @@ impl MediaVideoTile {
 
             let bounds = imp.picture.compute_bounds(&list_view)?;
 
-            let handlers = imp.adjustment_handlers.borrow();
-            let (vadjustment, _) = handlers.first()?;
-            let (hadjustment, _) = handlers.get(1)?;
-
-            // The area of the chat history that is currently visible.
+            // The area of the chat history that is currently visible. The
+            // list view scrolls itself: it places its rows already shifted
+            // by the scroll offset, so the bounds are relative to its
+            // visible area, not to the whole scrollable content.
             let viewport_rect = gtk::graphene::Rect::new(
-                hadjustment.value() as f32,
-                vadjustment.value() as f32,
-                hadjustment.page_size() as f32,
-                vadjustment.page_size() as f32,
+                0.0,
+                0.0,
+                list_view.width() as f32,
+                list_view.height() as f32,
             );
 
             let intersection = bounds.intersection(&viewport_rect)?;
@@ -749,6 +755,35 @@ impl MediaVideoTile {
                 obj.open_viewer();
             }
         ));
+    }
+
+    /// Whether this tile shows an animation (GIF).
+    pub(crate) fn is_animation(&self) -> bool {
+        self.imp().is_animation.get()
+    }
+
+    /// The state of the inline playback: `none` without a media stream,
+    /// `loading` until the stream is ready, then `playing` or `paused`.
+    pub(crate) fn playback_state(&self) -> &'static str {
+        match &*self.imp().media.borrow() {
+            None => "none",
+            Some(media) if !media.is_prepared() => "loading",
+            Some(media) if media.is_playing() => "playing",
+            Some(_) => "paused",
+        }
+    }
+
+    /// Whether enough of the tile is visible on screen for its playback.
+    pub(crate) fn is_visible_on_screen(&self) -> bool {
+        self.imp().visible_on_screen.get()
+    }
+
+    /// Clicks the preview, through the click gesture as a click of the
+    /// pointer does, so that whatever handler the tile has connected runs.
+    pub(crate) fn click(&self) {
+        self.imp()
+            .click
+            .emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     }
 
     /// Sets the message this tile displays.
