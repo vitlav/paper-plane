@@ -33,6 +33,25 @@ fn topics_bar_placement(position: &str, narrow: bool) -> (bool, bool) {
     }
 }
 
+/// What the scroll-down button does.
+#[derive(Debug, PartialEq, Eq)]
+enum ScrollDownMove {
+    /// The newest messages are loaded: scroll to them.
+    ScrollToBottom,
+    /// They are not: load the history again at the newest message.
+    ReopenAtNewest,
+}
+
+/// What the scroll-down button does, whether or not the newest messages are
+/// loaded. It always ends at the newest message, also with unread messages.
+fn scroll_down_move(at_newest: bool) -> ScrollDownMove {
+    if at_newest {
+        ScrollDownMove::ScrollToBottom
+    } else {
+        ScrollDownMove::ReopenAtNewest
+    }
+}
+
 /// The number of messages requested when the viewport is first filled with
 /// messages. If it is not enough, smaller chunks are requested until it is.
 const INITIAL_LOAD_LIMIT: i32 = 30;
@@ -56,6 +75,9 @@ mod imp {
         /// The forum topic whose messages are shown, if the chat is a forum.
         pub(super) topic: RefCell<Option<model::ForumTopic>>,
         pub(super) topic_name_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The handlers that follow the unread messages and mentions of the
+        /// chat, or of its topic, for the corner buttons.
+        pub(super) unread_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
         pub(super) model: RefCell<Option<model::ChatHistoryModel>>,
         pub(super) message_menu: OnceCell<gtk::PopoverMenu>,
         pub(super) quick_reactions: OnceCell<ui::QuickReactions>,
@@ -82,6 +104,14 @@ mod imp {
         /// The settings, kept to follow `forum-topics-position`. They are
         /// missing in unit tests, which have no settings schema.
         pub(super) settings: OnceCell<Option<gio::Settings>>,
+        #[template_child]
+        pub(super) mention_corner: TemplateChild<gtk::Overlay>,
+        #[template_child]
+        pub(super) mention_count_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) scroll_down_revealer: TemplateChild<gtk::Revealer>,
+        #[template_child]
+        pub(super) unread_count_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) top_topics_bar: TemplateChild<ui::ForumTopicsBar>,
         #[template_child]
@@ -124,6 +154,9 @@ mod imp {
             });
             klass.install_action("chat-history.scroll-down", None, move |widget, _, _| {
                 widget.handle_scroll_down();
+            });
+            klass.install_action("chat-history.scroll-to-mention", None, move |widget, _, _| {
+                widget.scroll_to_mention();
             });
             klass.install_action(
                 "chat-history.reply",
@@ -395,6 +428,9 @@ mod imp {
         fn dispose(&self) {
             if let Some(chat) = self.obj().chat() {
                 perform_chat_action(&chat, tdlib::functions::close_chat);
+            }
+            for (object, handler) in self.unread_handlers.take() {
+                object.disconnect(handler);
             }
         }
     }
@@ -980,6 +1016,7 @@ impl ChatHistory {
         }
 
         imp.chat.set(chat);
+        self.follow_unread_counts();
 
         if let Some(chat) = chat {
             self.open_history(chat);
@@ -1119,9 +1156,90 @@ impl ChatHistory {
             imp.topic_name_handler.replace(Some(handler));
         }
         imp.topic.replace(topic.cloned());
+        self.follow_unread_counts();
 
         self.notify("topic");
         self.notify("topic-name");
+    }
+
+    /// Follows the unread messages and mentions of the chat, or of its topic
+    /// in a forum, which the corner buttons show.
+    fn follow_unread_counts(&self) {
+        let imp = self.imp();
+
+        for (object, handler) in imp.unread_handlers.take() {
+            object.disconnect(handler);
+        }
+
+        let source: Option<glib::Object> = match (self.topic(), self.chat()) {
+            (Some(topic), _) => Some(topic.upcast()),
+            (None, Some(chat)) => Some(chat.upcast()),
+            (None, None) => None,
+        };
+        if let Some(source) = source {
+            let handlers = ["unread-count", "unread-mention-count"]
+                .into_iter()
+                .map(|property| {
+                    let handler = source.connect_notify_local(
+                        Some(property),
+                        clone!(
+                            #[weak(rename_to = obj)]
+                            self,
+                            move |_, _| obj.update_corner_buttons()
+                        ),
+                    );
+                    (source.clone(), handler)
+                })
+                .collect();
+            imp.unread_handlers.replace(handlers);
+        }
+
+        self.update_corner_buttons();
+    }
+
+    /// The unread messages and the unread mentions of the chat, or of its
+    /// topic in a forum.
+    fn unread_counts(&self) -> (i32, i32) {
+        match (self.topic(), self.chat()) {
+            (Some(topic), _) => (topic.unread_count(), topic.unread_mention_count()),
+            (None, Some(chat)) => (chat.unread_count(), chat.unread_mention_count()),
+            (None, None) => (0, 0),
+        }
+    }
+
+    /// Shows the unread messages on the scroll-down button, and the mention
+    /// button when there are unread mentions, with their number.
+    fn update_corner_buttons(&self) {
+        let imp = self.imp();
+        let (unread, mentions) = self.unread_counts();
+
+        imp.unread_count_label.set_label(&unread.to_string());
+        imp.unread_count_label.set_visible(unread > 0);
+        imp.mention_count_label.set_label(&mentions.to_string());
+        imp.mention_corner.set_visible(mentions > 0);
+    }
+
+    /// What the corner buttons show: whether the scroll-down button is
+    /// shown, its unread count (0 when hidden), and the unread mentions on
+    /// the mention button (0 when it is hidden).
+    pub(crate) fn corner_buttons(&self) -> (bool, i32, i32) {
+        let imp = self.imp();
+        let count = |label: &gtk::Label| -> i32 {
+            if label.is_visible() {
+                label.label().parse().unwrap_or_default()
+            } else {
+                0
+            }
+        };
+        (
+            imp.scroll_down_revealer.reveals_child(),
+            count(&imp.unread_count_label),
+            if imp.mention_corner.is_visible() {
+                count(&imp.mention_count_label)
+            } else {
+                0
+            },
+        )
     }
 
     /// Opens the history of the chat, or of its topic, at the first unread
@@ -1503,6 +1621,15 @@ impl ChatHistory {
         }
 
         self.imp().sticky.set(sticky);
+        // The mention button keeps its distance from the bottom when the
+        // scroll-down button below it is hidden.
+        if sticky {
+            self.imp().scroll_down_revealer.add_css_class("scroll-down-hidden");
+        } else {
+            self.imp()
+                .scroll_down_revealer
+                .remove_css_class("scroll-down-hidden");
+        }
         self.notify("sticky");
     }
 
@@ -1528,47 +1655,58 @@ impl ChatHistory {
             .emit_by_name::<bool>("scroll-child", &[&gtk::ScrollType::End, &false]);
     }
 
-    /// Handles the scroll-down button press.
+    /// Handles the scroll-down button press: shows the newest message of
+    /// the chat, at the bottom.
     ///
-    /// If the chat has unread messages that are not in the loaded history
-    /// window, jumps to the first unread message. If the newest messages are
-    /// not loaded anymore, e.g. after jumping to an old message, re-opens
-    /// the history at the newest message. Otherwise, plain scrolling to the
-    /// bottom is used.
+    /// When the newest messages are loaded, the view is scrolled to them.
+    /// Otherwise, e.g. when the chat was opened at its unread messages or
+    /// after jumping to an old message, the history is re-opened at the
+    /// newest message. It used to be re-opened at the first unread message
+    /// when there were unread messages, which was where the view already
+    /// was: the button seemed to do nothing, the newest messages were never
+    /// shown and so never viewed, and the unread count stayed.
     fn handle_scroll_down(&self) {
-        let Some(chat) = self.chat() else {
-            self.scroll_down();
-            return;
-        };
+        let at_newest = self
+            .imp()
+            .model
+            .borrow()
+            .as_ref()
+            .is_none_or(|model| model.at_newest());
 
-        let Some(model) = self.imp().model.borrow().as_ref().cloned() else {
-            self.scroll_down();
-            return;
-        };
-
-        // The history is anchored at the last read message when there are
-        // unread messages. A chat that was never read has no such anchor and
-        // jumping to the newest message is used instead.
-        let (unread_count, last_read_inbox_message_id) = self.unread_state(&chat);
-        if unread_count > 0 && last_read_inbox_message_id != 0 && !model.at_newest() {
-            self.jump_to_first_unread();
-        } else if !model.at_newest() {
-            self.go_to_newest();
-        } else {
-            self.scroll_down();
+        match scroll_down_move(at_newest) {
+            ScrollDownMove::ScrollToBottom => {
+                self.set_sticky(true);
+                self.scroll_down();
+            }
+            ScrollDownMove::ReopenAtNewest => self.go_to_newest(),
         }
     }
 
-    /// Re-anchors the history at the first unread message and positions the
-    /// viewport at it. This is similar to opening the chat with unread
-    /// messages, so that the unread block is shown instead of reloading
-    /// newer messages one chunk at a time.
-    fn jump_to_first_unread(&self) {
+    /// Handles the mention button press: shows the oldest unread message of
+    /// the chat, or of its topic, that mentions the user. Viewing it marks
+    /// it as read, so the next press goes to the next one.
+    fn scroll_to_mention(&self) {
         let Some(chat) = self.chat() else {
             return;
         };
+        let topic = self.topic();
 
-        self.open_history(&chat);
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                match chat.oldest_unread_mention(topic.as_ref()).await {
+                    Ok(Some(message_id)) => {
+                        // The chat or the topic may have changed meanwhile.
+                        if obj.chat().as_ref() == Some(&chat) && obj.topic() == topic {
+                            obj.jump_to_message(message_id);
+                        }
+                    }
+                    Ok(None) => log::debug!("No unread mention in chat {}", chat.id()),
+                    Err(e) => log::warn!("Couldn't find the unread mentions: {e:?}"),
+                }
+            }
+        ));
     }
 
     /// Re-opens the history at the newest message of the chat, discarding
@@ -1734,6 +1872,7 @@ pub(crate) fn gtk_check() {
 
     selection_gtk_check();
     message_tap_gtk_check();
+    corner_buttons_gtk_check();
 
     eprintln!("secret chat style in the chat history");
 
@@ -1821,6 +1960,16 @@ mod tests {
         assert_eq!(revoke_of_response(""), None);
     }
 
+    /// The scroll-down button ends at the newest message: scrolling to it
+    /// when it is loaded, loading the history there otherwise, also when
+    /// the chat was opened at its unread messages (it used to re-open the
+    /// history at them, where the view already was).
+    #[test]
+    fn scroll_down_always_ends_at_the_newest_message() {
+        assert_eq!(scroll_down_move(true), ScrollDownMove::ScrollToBottom);
+        assert_eq!(scroll_down_move(false), ScrollDownMove::ReopenAtNewest);
+    }
+
     /// Automatically the topics are on the left when there is room, and at
     /// the top otherwise; the other positions ignore the width.
     #[test]
@@ -1832,6 +1981,73 @@ mod tests {
         assert_eq!(topics_bar_placement("hidden", false), (false, false));
         assert_eq!(topics_bar_placement("unknown", false), (true, false));
     }
+}
+
+/// The corner buttons follow the unread messages and mentions of the open
+/// chat: the count on the scroll-down button, and the mention button, shown
+/// with its count while there are unread mentions. They follow the chat
+/// that is open, not the one before.
+#[cfg(test)]
+fn corner_buttons_gtk_check() {
+    use crate::model::test_support::*;
+
+    eprintln!("corner buttons: unread messages and mentions");
+    isolated(|| {
+        let session = session();
+        add_user(&session, 42);
+        add_user(&session, 43);
+        let alice = add_private_chat(&session, 42, 42, "Alice");
+        let bob = add_private_chat(&session, 43, 43, "Bob");
+        let history = ChatHistory::new();
+        history.set_chat(Some(&alice));
+        // Away from the bottom, the scroll-down button is shown.
+        history.set_sticky(false);
+        assert_eq!(history.corner_buttons(), (true, 0, 0));
+
+        let mentions = |chat_id: i64, count: i32| {
+            session.handle_update(tdlib::enums::Update::ChatUnreadMentionCount(
+                tdlib::types::UpdateChatUnreadMentionCount {
+                    chat_id,
+                    unread_mention_count: count,
+                },
+            ));
+        };
+        let read_inbox = |chat_id: i64, unread_count: i32| {
+            session.handle_update(tdlib::enums::Update::ChatReadInbox(
+                tdlib::types::UpdateChatReadInbox {
+                    chat_id,
+                    last_read_inbox_message_id: 0,
+                    unread_count,
+                },
+            ));
+        };
+
+        read_inbox(42, 137);
+        mentions(42, 2);
+        assert_eq!(history.corner_buttons(), (true, 137, 2));
+        assert!(history.imp().mention_corner.is_visible());
+
+        // Read: the mention button goes away.
+        mentions(42, 0);
+        assert_eq!(history.corner_buttons(), (true, 137, 0));
+        assert!(!history.imp().mention_corner.is_visible());
+
+        // Another chat: its counts, not those of the one before.
+        history.set_chat(Some(&bob));
+        history.set_sticky(false);
+        assert_eq!(history.corner_buttons(), (true, 0, 0));
+        mentions(42, 5);
+        read_inbox(42, 3);
+        assert_eq!(history.corner_buttons(), (true, 0, 0));
+        mentions(43, 1);
+        assert_eq!(history.corner_buttons(), (true, 0, 1));
+
+        // At the bottom, only the scroll-down button is hidden.
+        history.set_sticky(true);
+        assert_eq!(history.corner_buttons(), (false, 0, 1));
+
+        history.set_chat(None);
+    });
 }
 
 /// Checks of the selection mode (header, action bar, albums, copy) that need

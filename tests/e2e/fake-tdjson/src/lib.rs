@@ -64,6 +64,9 @@ pub struct Engine {
     reactions: HashMap<(i64, i64), Vec<scenario::ReactionSpec>>,
     /// Where downloaded files are written.
     files_dir: std::path::PathBuf,
+    /// The last read incoming message of every chat, which `viewMessages`
+    /// moves forward.
+    last_read: HashMap<i64, i64>,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -102,7 +105,7 @@ impl Engine {
             for m in &chat.messages {
                 reactions.insert((chat.with.id, m.id), m.reactions.clone());
             }
-            let chat_messages: BTreeMap<i64, types::Message> = chat
+            let mut chat_messages: BTreeMap<i64, types::Message> = chat
                 .messages
                 .iter()
                 .map(|m| {
@@ -151,6 +154,11 @@ impl Engine {
                     (m.id, message)
                 })
                 .collect();
+            for id in &chat.mentions {
+                if let Some(message) = chat_messages.get_mut(id).filter(|m| !m.is_outgoing) {
+                    message.contains_unread_mention = true;
+                }
+            }
             messages.insert(chat.with.id, chat_messages);
         }
 
@@ -164,6 +172,7 @@ impl Engine {
             next_pending_id: FIRST_PENDING_MESSAGE_ID,
             log,
             reactions,
+            last_read: HashMap::new(),
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -287,6 +296,67 @@ impl Engine {
         );
     }
 
+    /// The messages of a chat that mention the user and were not seen.
+    fn unread_mention_count(&self, chat_id: i64) -> i32 {
+        self.messages
+            .get(&chat_id)
+            .map_or(0, |messages| messages.values().filter(|m| m.contains_unread_mention).count())
+            as i32
+    }
+
+    /// As TDLib, viewing messages reads the mentions among them and, out of
+    /// forums (whose topics are read one by one), reads the chat up to the
+    /// newest of them: `updateMessageMentionRead` and `updateChatReadInbox`.
+    fn view_messages(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) {
+        let Some(messages) = self.messages.get_mut(&chat_id) else {
+            return;
+        };
+        let mut read_mentions = vec![];
+        for id in ids {
+            if let Some(message) = messages.get_mut(id).filter(|m| m.contains_unread_mention) {
+                message.contains_unread_mention = false;
+                read_mentions.push(*id);
+            }
+        }
+        let is_forum = self
+            .scenario
+            .chats
+            .iter()
+            .any(|chat| chat.with.id == chat_id && chat.forum.is_some());
+        let newest_viewed = ids.iter().copied().max().unwrap_or_default();
+        let last_read = self.last_read.get(&chat_id).copied().unwrap_or_default();
+        let read_inbox = (!is_forum && newest_viewed > last_read).then(|| {
+            let unread_count = messages
+                .range(newest_viewed + 1..)
+                .filter(|(_, m)| !m.is_outgoing)
+                .count() as i32;
+            (newest_viewed, unread_count)
+        });
+
+        if let Some((last_read_inbox_message_id, unread_count)) = read_inbox {
+            self.last_read.insert(chat_id, last_read_inbox_message_id);
+            self.update(
+                client_id,
+                enums::Update::ChatReadInbox(types::UpdateChatReadInbox {
+                    chat_id,
+                    last_read_inbox_message_id,
+                    unread_count,
+                }),
+            );
+        }
+        let unread_mention_count = self.unread_mention_count(chat_id);
+        for message_id in read_mentions {
+            self.update(
+                client_id,
+                enums::Update::MessageMentionRead(types::UpdateMessageMentionRead {
+                    chat_id,
+                    message_id,
+                    unread_mention_count,
+                }),
+            );
+        }
+    }
+
     fn ready(&mut self, client_id: i32) {
         let me = scenario::user(&self.scenario.me);
         self.update(client_id, enums::Update::User(types::UpdateUser { user: me }));
@@ -297,7 +367,17 @@ impl Engine {
     fn handle(&mut self, client_id: i32, type_: &str, request: &Value, extra: Option<&Value>) -> bool {
         match type_ {
             // Settings and notifications about what the user looks at
-            "setLogVerbosityLevel" | "setOption" | "openChat" | "closeChat" | "viewMessages"
+            // Viewing reads the messages, as in TDLib, see view_messages.
+            "viewMessages" => {
+                let chat_id = request["chat_id"].as_i64().unwrap_or_default();
+                let ids: Vec<i64> = request["message_ids"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+                    .unwrap_or_default();
+                self.ok(client_id, extra);
+                self.view_messages(client_id, chat_id, &ids);
+            }
+            "setLogVerbosityLevel" | "setOption" | "openChat" | "closeChat"
             | "sendChatAction" | "setChatDraftMessage" | "toggleChatIsMarkedAsUnread"
             | "toggleChatIsPinned" | "setChatNotificationSettings" | "addRecentlyFoundChat"
             | "optimizeStorage" => self.ok(client_id, extra),
@@ -806,11 +886,13 @@ impl Engine {
                     }
                 })
                 .unwrap_or(0);
-            let chat = if spec.forum.is_some() {
+            self.last_read.insert(spec.with.id, last_read);
+            let mut chat = if spec.forum.is_some() {
                 scenario::forum_chat(spec, last_read)
             } else {
                 scenario::private_chat(spec, last_read)
             };
+            chat.unread_mention_count = self.unread_mention_count(spec.with.id);
             self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
 
             // The first chat of the scenario is on top.
@@ -1341,6 +1423,59 @@ mod tests {
         let out = drain(&mut e);
         assert_eq!(out.last().unwrap()["@type"], "error");
         assert_eq!(out.last().unwrap()["message"], "injected");
+    }
+
+    /// Viewing messages reads the chat up to the newest of them and the
+    /// mentions among them, with updates that parse as TDLib types; the
+    /// mention is not found any more, and viewing older messages reads
+    /// nothing.
+    #[test]
+    fn viewing_reads_messages_and_mentions() {
+        let scenario: Scenario = serde_json::from_str(
+            r#"{"me": {"id": 137, "name": "Me"}, "chats": [{"with": {"id": 1001, "name": "Alice"},
+                "unread": 2, "mentions": [2], "messages": [
+                {"id": 1, "text": "read"},
+                {"id": 2, "text": "@me"},
+                {"id": 3, "text": "newest"}]}]}"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(scenario, None);
+        let c = e.create_client();
+        let view = |e: &mut Engine, ids: &str| {
+            e.send(
+                c,
+                &format!(r#"{{"@type":"viewMessages","chat_id":1001,"message_ids":[{ids}],"@extra":1}}"#),
+            );
+            drain(e)
+        };
+        let search = |e: &mut Engine| {
+            e.send(
+                c,
+                r#"{"@type":"searchChatMessages","chat_id":1001,"from_message_id":0,"limit":10,"filter":{"@type":"searchMessagesFilterUnreadMention"},"@extra":2}"#,
+            );
+            drain(e).last().unwrap()["total_count"].as_i64().unwrap()
+        };
+        assert_eq!(e.unread_mention_count(1001), 1);
+        assert_eq!(search(&mut e), 1);
+
+        let out = view(&mut e, "1,2");
+        let read = out.iter().find(|v| v["@type"] == "updateChatReadInbox").unwrap();
+        assert_eq!(read["last_read_inbox_message_id"], 2);
+        assert_eq!(read["unread_count"], 1);
+        let mention = out.iter().find(|v| v["@type"] == "updateMessageMentionRead").unwrap();
+        assert_eq!(mention["message_id"], 2);
+        assert_eq!(mention["unread_mention_count"], 0);
+        for update in out.iter().filter(|v| v["@type"] != "ok") {
+            serde_json::from_value::<enums::Update>(update.clone()).unwrap();
+        }
+        assert_eq!(search(&mut e), 0);
+
+        // Already read: nothing more to tell.
+        assert_eq!(types(&view(&mut e, "1")), ["ok"]);
+
+        let out = view(&mut e, "3");
+        let read = out.iter().find(|v| v["@type"] == "updateChatReadInbox").unwrap();
+        assert_eq!(read["unread_count"], 0);
     }
 
     /// A sent text plays the edits and deletions that follow it, as updates

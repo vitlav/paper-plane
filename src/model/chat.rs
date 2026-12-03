@@ -1071,6 +1071,37 @@ impl Chat {
         })
     }
 
+    /// The id of the oldest message of this chat, or of its forum topic
+    /// `topic`, that mentions the user and was not seen yet, if TDLib knows
+    /// one.
+    ///
+    /// The mentions are found with `searchChatMessages`, newest first, so the
+    /// oldest one of the first page is taken: as in the official clients,
+    /// the mentions are visited from the oldest, and viewing one marks it as
+    /// read, so the next one is found next time.
+    pub(crate) async fn oldest_unread_mention(
+        &self,
+        topic: Option<&model::ForumTopic>,
+    ) -> Result<Option<MessageId>, tdlib::types::Error> {
+        let client_id = self.client_id()?;
+        let result = tdlib::functions::search_chat_messages(
+            self.id(),
+            topic.map(|topic| topic.message_topic()),
+            String::new(),
+            None,
+            0,
+            0,
+            UNREAD_MENTIONS_PAGE,
+            Some(tdlib::enums::SearchMessagesFilter::UnreadMention),
+            client_id,
+        )
+        .await;
+
+        let tdlib::enums::FoundChatMessages::FoundChatMessages(data) = result?;
+
+        Ok(oldest_message_id(&data.messages))
+    }
+
     pub(crate) async fn mark_as_read(&self) -> Result<(), tdlib::types::Error> {
         if let Some(message) = self.last_message() {
             tdlib::functions::view_messages(
@@ -1101,10 +1132,33 @@ fn forward_chunks(mut ids: Vec<i64>) -> Vec<Vec<i64>> {
     ids.chunks(FORWARD_LIMIT).map(<[i64]>::to_vec).collect()
 }
 
+/// How many unread mentions are asked for to find the oldest one. A chat
+/// with more starts at the oldest of the newest ones.
+const UNREAD_MENTIONS_PAGE: i32 = 100;
+
+/// The id of the oldest of the found messages, whatever their order.
+fn oldest_message_id(messages: &[tdlib::types::Message]) -> Option<MessageId> {
+    messages.iter().map(|message| message.id).min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::test_support::*;
+
+    /// The mention button goes to the oldest unread mention, whatever order
+    /// TDLib found them in, and to none when there are none.
+    #[test]
+    fn the_oldest_unread_mention_is_visited_first() {
+        let found = |ids: &[i64]| -> Vec<tdlib::types::Message> {
+            ids.iter()
+                .map(|&id| message(ME, id, DAY, 0, text("@me")))
+                .collect()
+        };
+        assert_eq!(oldest_message_id(&found(&[])), None);
+        assert_eq!(oldest_message_id(&found(&[137])), Some(137));
+        assert_eq!(oldest_message_id(&found(&[300, 137, 200])), Some(137));
+    }
 
     /// The Replies chat has one id on the production and one on the test DC
     /// (#467).

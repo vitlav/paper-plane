@@ -740,6 +740,10 @@ impl Application {
                     adj.upper()
                 ));
             }
+            // The corner buttons: whether scroll-down is shown, its unread
+            // count, and the unread mentions of the mention button.
+            let (scroll_down, unread, mentions) = history.corner_buttons();
+            out.push_str(&format!("corner\t{scroll_down}\t{unread}\t{mentions}\n"));
             for reply in replies {
                 out.push_str(&format!("reply\t{reply}\n"));
             }
@@ -771,8 +775,8 @@ impl Application {
     }
 
     /// Activates an action of the chat history, as its buttons do:
-    /// `scroll-down` (the message id is ignored), `jump-to-message` or
-    /// `reply`.
+    /// `scroll-down` and `scroll-to-mention` (the message id is ignored),
+    /// `jump-to-message` or `reply`.
     fn auto_history_action(&self, name: &str, message_id: i64) {
         let Some(history) = self
             .auto_window()
