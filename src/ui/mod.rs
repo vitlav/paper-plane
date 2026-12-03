@@ -76,6 +76,8 @@ pub(crate) use self::session::MessageText;
 pub(crate) use self::session::MessageVenue;
 pub(crate) use self::session::MessageVideo;
 pub(crate) use self::session::MessageVoiceNote;
+pub(crate) use self::session::NewChatDialog;
+pub(crate) use self::session::NewChatKind;
 pub(crate) use self::session::PreferencesDialog;
 pub(crate) use self::session::QuickReactions;
 pub(crate) use self::session::ReactionsChooser;
@@ -162,6 +164,7 @@ pub(crate) fn init() {
     AudioPlayerBar::static_type();
     PhoneNumberInput::static_type();
     ScaleRevealer::static_type();
+    NewChatDialog::static_type();
     PreferencesDialog::static_type();
     SendMediaWindow::static_type();
     Session::static_type();

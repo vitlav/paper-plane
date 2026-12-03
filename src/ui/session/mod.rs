@@ -1,6 +1,7 @@
 mod audio_player_bar;
 mod contacts_window;
 mod content;
+mod new_chat_dialog;
 mod playback_manager;
 mod player_stream;
 mod preferences_dialog;
@@ -64,6 +65,8 @@ pub(crate) use self::content::SendMediaWindow;
 pub(crate) use self::content::ViewerEntry;
 pub(crate) use self::content::ViewerItem;
 pub(crate) use self::content::telegram_link;
+pub(crate) use self::new_chat_dialog::NewChatDialog;
+pub(crate) use self::new_chat_dialog::NewChatKind;
 use self::playback_manager::PlaybackManager;
 pub(crate) use self::preferences_dialog::PreferencesDialog;
 pub(crate) use self::row::Row;
@@ -140,6 +143,13 @@ mod imp {
                 ));
 
                 contacts.present();
+            });
+
+            klass.install_action("session.new-group", None, |widget, _, _| {
+                widget.show_new_chat_dialog(ui::NewChatKind::Group);
+            });
+            klass.install_action("session.new-channel", None, |widget, _, _| {
+                widget.show_new_chat_dialog(ui::NewChatKind::Channel);
             });
 
             klass.add_binding_action(
@@ -262,6 +272,27 @@ impl Session {
         }
     }
 
+    /// Shows the dialog that creates a group or a channel, and opens the
+    /// chat it creates.
+    pub(crate) fn show_new_chat_dialog(&self, kind: ui::NewChatKind) {
+        let Some(model) = self.model() else {
+            return;
+        };
+        let dialog = ui::NewChatDialog::new(&model, kind);
+        dialog.connect_chat_created(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_, chat_id| {
+                // TDLib sent the `updateNewChat` of the chat before the result.
+                match obj.model().and_then(|model| model.try_chat(chat_id)) {
+                    Some(chat) => obj.imp().sidebar.set_selected_chat(Some(&chat)),
+                    None => log::warn!("The new chat {chat_id} is not known"),
+                }
+            }
+        ));
+        dialog.present(Some(self));
+    }
+
     pub(crate) fn handle_paste_action(&self) {
         self.imp().content.handle_paste_action();
     }
@@ -299,6 +330,7 @@ pub(crate) fn gtk_checks() {
     player_stream::tests::check();
     playback_manager::tests::check();
     audio_player_bar::gtk_check();
+    new_chat_dialog::gtk_check();
     sidebar::gtk_checks();
     content::gtk_checks();
 }

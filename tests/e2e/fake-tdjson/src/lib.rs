@@ -58,6 +58,8 @@ pub struct Engine {
     /// The messages of every chat, by id.
     messages: HashMap<i64, BTreeMap<i64, types::Message>>,
     next_sent_id: i64,
+    /// The id of the last group or channel the user created.
+    next_created_chat_id: i64,
     next_pending_id: i64,
     log: Option<std::fs::File>,
     /// The reactions of every message, by chat and message id.
@@ -172,6 +174,7 @@ impl Engine {
             outbox: VecDeque::new(),
             messages,
             next_sent_id: FIRST_SENT_MESSAGE_ID,
+            next_created_chat_id: 5000,
             next_pending_id: FIRST_PENDING_MESSAGE_ID,
             log,
             reactions,
@@ -283,6 +286,24 @@ impl Engine {
                 &format!("fake-tdjson does not implement {type_}"),
             );
         }
+    }
+
+    /// Puts a chat the user created on top of the main chat list, as
+    /// TDLib does in an update after its `updateNewChat`.
+    fn created_chat_on_top(&mut self, client_id: i32, chat_id: i64) {
+        self.update(
+            client_id,
+            enums::Update::ChatPosition(types::UpdateChatPosition {
+                chat_id,
+                position: scenario::main_position(i64::MAX / 2 + chat_id.abs()),
+            }),
+        );
+    }
+
+    /// The id of the next group or channel the user creates.
+    fn next_created_chat_id(&mut self) -> i64 {
+        self.next_created_chat_id += 1;
+        self.next_created_chat_id
     }
 
     fn ok(&mut self, client_id: i32, extra: Option<&Value>) {
@@ -611,6 +632,108 @@ impl Engine {
                     extra,
                 );
             }
+            "getContacts" => {
+                let user_ids: Vec<i64> = self
+                    .scenario
+                    .chats
+                    .iter()
+                    .filter(|c| c.forum.is_none())
+                    .map(|c| c.with.id)
+                    .collect();
+                self.emit(
+                    client_id,
+                    enums::Users::Users(types::Users {
+                        total_count: user_ids.len() as i32,
+                        user_ids,
+                    }),
+                    extra,
+                );
+            }
+            // As TDLib does, the chat comes with its updates before the
+            // result.
+            "createNewBasicGroupChat" => {
+                let title = request["title"].as_str().unwrap_or_default().trim().to_owned();
+                if title.is_empty() {
+                    self.error(client_id, extra, 400, "CHAT_TITLE_EMPTY");
+                    return true;
+                }
+                let user_ids: Vec<i64> = request["user_ids"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(|id| id.as_i64()).collect())
+                    .unwrap_or_default();
+                let (added, failed): (Vec<i64>, Vec<i64>) = user_ids
+                    .into_iter()
+                    .partition(|id| !self.scenario.uninvitable.contains(id));
+                let id = self.next_created_chat_id();
+                let (basic_group, chat) =
+                    scenario::new_basic_group(id, &title, added.len() as i32 + 1);
+                let chat_id = chat.id;
+                self.update(client_id, enums::Update::BasicGroup(types::UpdateBasicGroup { basic_group }));
+                self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
+                self.created_chat_on_top(client_id, chat_id);
+                self.emit(
+                    client_id,
+                    enums::CreatedBasicGroupChat::CreatedBasicGroupChat(types::CreatedBasicGroupChat {
+                        chat_id,
+                        failed_to_add_members: types::FailedToAddMembers {
+                            failed_to_add_members: failed
+                                .into_iter()
+                                .map(|user_id| types::FailedToAddMember {
+                                    user_id,
+                                    premium_would_allow_invite: false,
+                                    premium_required_to_send_messages: false,
+                                })
+                                .collect(),
+                        },
+                    }),
+                    extra,
+                );
+            }
+            "createNewSupergroupChat" => {
+                let title = request["title"].as_str().unwrap_or_default().trim().to_owned();
+                if title.is_empty() {
+                    self.error(client_id, extra, 400, "CHAT_TITLE_EMPTY");
+                    return true;
+                }
+                if request["is_channel"].as_bool() != Some(true) {
+                    // Only channels are created this way by the app.
+                    return false;
+                }
+                let id = self.next_created_chat_id();
+                let (supergroup, chat) = scenario::new_channel(id, &title);
+                self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
+                self.update(
+                    client_id,
+                    enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                );
+                self.created_chat_on_top(client_id, chat.id);
+                self.emit(client_id, enums::Chat::Chat(chat), extra);
+            }
+            // No advertisements, as in the channels the user created.
+            "getChatSponsoredMessages" => self.emit(
+                client_id,
+                enums::SponsoredMessages::SponsoredMessages(types::SponsoredMessages {
+                    messages: vec![],
+                    messages_between: 0,
+                }),
+                extra,
+            ),
+            // The groups the user created: no description, the user is the
+            // only member the app is told about.
+            "getBasicGroupFullInfo" => self.emit(
+                client_id,
+                enums::BasicGroupFullInfo::BasicGroupFullInfo(types::BasicGroupFullInfo {
+                    photo: None,
+                    description: String::new(),
+                    creator_user_id: self.scenario.me.id,
+                    members: vec![],
+                    can_hide_members: false,
+                    can_toggle_aggressive_anti_spam: false,
+                    invite_link: None,
+                    bot_commands: vec![],
+                }),
+                extra,
+            ),
             "getMe" => {
                 let me = scenario::user(&self.scenario.me);
                 self.emit(client_id, enums::User::User(me), extra);

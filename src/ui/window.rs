@@ -31,6 +31,8 @@ mod imp {
         pub(super) settings: utils::PaperPlaneSettings,
         pub(super) notifier: OnceCell<Rc<Notifier>>,
         #[template_child]
+        pub(super) toast_overlay: TemplateChild<adw::ToastOverlay>,
+        #[template_child]
         pub(super) client_manager_view: TemplateChild<ui::ClientManagerView>,
     }
 
@@ -154,6 +156,11 @@ glib::wrapper! {
 impl Window {
     pub(crate) fn new(app: &Application) -> Self {
         glib::Object::builder().property("application", app).build()
+    }
+
+    /// Shows `toast` over the content of the window.
+    pub(crate) fn add_toast(&self, toast: adw::Toast) {
+        self.imp().toast_overlay.add_toast(toast);
     }
 
     pub(crate) fn select_chat(&self, client_id: ClientId, chat_id: ChatId) {

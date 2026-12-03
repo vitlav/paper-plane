@@ -76,7 +76,9 @@ meson test -C _build --setup packaging --suite packaging --print-errorlogs
 ```
 
 The end-to-end tests (`tests/e2e/run.py`, the fake `libtdjson`) are run as
-described in [tests/e2e/README.md](tests/e2e/README.md).
+described in [tests/e2e/README.md](tests/e2e/README.md); `build-aux/e2e.sh`
+builds, installs and runs them under Xvfb in one go
+(`build-aux/e2e.sh -k <name>` for some of them).
 
 ## Analysis
 

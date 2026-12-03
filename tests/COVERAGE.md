@@ -86,6 +86,14 @@ buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
 and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
 touchpad or a touch screen and is not covered.
 
+Creating groups and channels from the main menu (the members are chosen among
+the contacts, a channel gets a description; the new chat is opened, and the
+members whose privacy settings keep them out are named in a toast):
+`e2e:new-group-and-channel`, `gtk:new group and channel dialog`,
+`unit:ui::session::new_chat_dialog::tests::titles_of_new_chats`, and the
+`new-chat` mutations in tests/mutations.py. Adding a photo to the new chat and
+creating public chats (with a username) are not implemented yet.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height
