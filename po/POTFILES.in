@@ -36,6 +36,7 @@ src/model/secret_chat.rs
 src/model/sponsored_message.rs
 src/model/supergroup.rs
 src/model/user.rs
+src/rich_message.rs
 src/strings.rs
 src/ui/client_manager_view.blp
 src/ui/client_manager_view.rs

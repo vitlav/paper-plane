@@ -452,6 +452,7 @@ pub(crate) fn message_content(message: &model::Message) -> String {
 
     match message.content().0 {
         MessageText(data) => data.text.text,
+        MessageRichMessage(data) => crate::rich_message::plain_text(&data.message),
         MessageLocation(_) => gettext("Location"),
         MessageLiveLocation(_) => gettext("Live Location"),
         MessageAnimation(data) => message_animation(&data.caption.text),
