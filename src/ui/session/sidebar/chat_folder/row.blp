@@ -15,7 +15,7 @@ template $PaplSidebarChatFolderRow {
 
   GestureLongPress {
     touch-only: true;
-    pressed => $on_long_pressed();
+    pressed => $on_long_pressed() swapped;
   }
 
   Box {
