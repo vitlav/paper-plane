@@ -7,8 +7,8 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gettextrs::gettext;
 use glib::clone;
-use gtk::CompositeTemplate;
 use gtk::glib;
+use gtk::CompositeTemplate;
 
 use crate::i18n::gettext_f;
 use crate::model;

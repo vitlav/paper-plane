@@ -11,7 +11,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
 
-use crate::{ui, utils};
+use crate::ui;
+use crate::utils;
 
 const OBJECT_REPLACEMENT_CHARACTER: char = '\u{FFFC}';
 /// Follows the spacer in the text view, see `fill_text_view`.

@@ -8,8 +8,8 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gettextrs::gettext;
 use glib::clone;
-use gtk::CompositeTemplate;
 use gtk::glib;
+use gtk::CompositeTemplate;
 
 use crate::model;
 use crate::ui;
@@ -75,11 +75,9 @@ mod imp {
             static PROPERTIES: std::sync::OnceLock<Vec<glib::ParamSpec>> =
                 std::sync::OnceLock::new();
             PROPERTIES.get_or_init(|| {
-                vec![
-                    glib::ParamSpecObject::builder::<model::Client>("client")
-                        .construct_only()
-                        .build(),
-                ]
+                vec![glib::ParamSpecObject::builder::<model::Client>("client")
+                    .construct_only()
+                    .build()]
             })
         }
 

@@ -10,22 +10,22 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::time::Duration;
 
-use glib::Properties;
 use glib::clone;
+use glib::Properties;
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 use crate::model;
-use crate::model::proxies::MergeOp;
-use crate::model::proxies::ProxyEntry;
-use crate::model::proxies::ProxyItem;
-use crate::model::proxies::ProxyStatus;
 use crate::model::proxies::entry_from_added;
 use crate::model::proxies::next_proxy_id;
 use crate::model::proxies::plan_merge;
 use crate::model::proxies::should_rotate;
+use crate::model::proxies::MergeOp;
+use crate::model::proxies::ProxyEntry;
+use crate::model::proxies::ProxyItem;
+use crate::model::proxies::ProxyStatus;
 use crate::utils;
 
 mod imp {
