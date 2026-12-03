@@ -1811,6 +1811,7 @@ pub(crate) fn gtk_check() {
             can_read_all_group_messages: false,
             has_main_web_app: false,
             has_topics: false,
+            #[cfg(tdlib_1_8_71)]
             has_topic_sidebar: false,
             allows_users_to_create_topics: false,
             can_manage_bots: false,

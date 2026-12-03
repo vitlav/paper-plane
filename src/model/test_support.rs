@@ -245,6 +245,7 @@ pub(crate) fn add_forum_chat(session: &model::ClientStateSession, id: ChatId) ->
     session.handle_update(enums::Update::Supergroup(types::UpdateSupergroup {
         supergroup: types::Supergroup {
             id: supergroup_id,
+            #[cfg(tdlib_1_8_71)]
             has_forum_sidebar: false,
             usernames: None,
             date: DAY,
