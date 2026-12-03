@@ -422,6 +422,7 @@ mod imp {
                     bot.disconnect(handler);
                 }
             }
+            self.auto_delete_label.unparent();
             self.top_bar_revealer.unparent();
             self.reply_keyboard_revealer.unparent();
             self.command_suggestions_revealer.unparent();
