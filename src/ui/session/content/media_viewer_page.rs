@@ -113,6 +113,10 @@ mod imp {
             if let Some(viewport) = self.zoom_scroll.child().and_downcast::<gtk::Viewport>() {
                 viewport.set_scroll_to_focus(false);
             }
+            // Unzoomed, the scrolled window has nothing to scroll, but with
+            // external policies it still takes the touchpad scrolls and the
+            // touch drags, so the carousel could not be swiped.
+            self.zoom_scroll.set_can_target(false);
             self.overlay.set_child(Some(&self.zoom_scroll));
             obj.setup_zoom_gestures();
 
@@ -494,6 +498,13 @@ impl MediaViewerPage {
         self.imp().zoom.get().max(1.0)
     }
 
+    /// Whether the scrolled window of the photo takes the drags and the
+    /// scrolls, which must reach the carousel while the photo is unzoomed.
+    #[cfg(test)]
+    pub(crate) fn scrolls_photo(&self) -> bool {
+        self.imp().zoom_scroll.can_target()
+    }
+
     /// Whether the item can be zoomed: a downloaded photo.
     pub(crate) fn can_zoom(&self) -> bool {
         let imp = self.imp();
@@ -548,6 +559,7 @@ impl MediaViewerPage {
 
         let changed = (zoom - self.zoom()).abs() >= f64::EPSILON;
         imp.zoom.set(zoom);
+        imp.zoom_scroll.set_can_target(zoom > 1.0);
         if zoom > 1.0 {
             imp.picture.set_size_request(
                 (width * zoom).round() as i32,

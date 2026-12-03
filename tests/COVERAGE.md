@@ -79,6 +79,13 @@ Ctrl+scrolling, double clicks and taps): `gtk:media viewer page: zooming a
 photo`, `gtk:media viewer: zoom buttons and keys`, and the `zoom` mutations
 in tests/mutations.py.
 
+Swiping through the media viewer with a touchpad or a finger (the unzoomed
+page lets the swipes through to the carousel) and hiding the navigation
+buttons once the user swipes, until a mouse moves: `gtk:media viewer: zoom
+buttons and keys`, `gtk:media viewer: paging to older media and navigation`,
+and the `swipe` mutations in tests/mutations.py. The swipe itself needs a
+touchpad or a touch screen and is not covered.
+
 Selectable text of the single selected message (a read-only GtkTextView that
 replaces the label): `label::tests::links_to_spans` and the gtk checks `message
 text view: swap, read-only and focus`, `links keep their targets`, `same height

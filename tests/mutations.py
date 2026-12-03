@@ -376,6 +376,16 @@ MUTATIONS = [
      "    unsafe { libc::_exit(exit_code.value()) }",
      "    std::process::exit(exit_code.value())",
      "e2e:quits-although-tdlib-hangs-at-exit"),
+    # Swiping through the media viewer
+    ("swipe", "the unzoomed page lets swipes through", "src/ui/session/content/media_viewer_page.rs",
+     "imp.zoom_scroll.set_can_target(zoom > 1.0);", "imp.zoom_scroll.set_can_target(true);",
+     "gtk"),
+    ("swipe", "a swipe hides the navigation buttons", "src/ui/session/content/media_viewer.rs",
+     "let shown = !imp.buttons_hidden_by_swipe.get();", "let shown = true;",
+     "gtk"),
+    ("swipe", "the mouse shows the buttons again", "src/ui/session/content/media_viewer.rs",
+     "            self.show_buttons_after_swipe();\n", "",
+     "gtk"),
     # Zooming photos in the media viewer (new in consolidated)
     ("zoom", "the zoomed point stays under the pointer", "src/ui/session/content/media_viewer_page.rs",
      "imp.pending_scroll.set(Some((px * zoom - x, py * zoom - y)));",
