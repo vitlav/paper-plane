@@ -1026,6 +1026,34 @@ def test_forum_is_split_into_topics(app):
     assert history and all(h["request"]["forum_topic_id"] == 3 for h in history), history
     app.screenshot("forum-topic")
 
+    # The other topics are beside the messages: on the left with their names
+    # when there is room, as icons at the top on a phone.
+    def topics_bar(expected):
+        return app.wait_for(
+            f"the topics bar {expected}",
+            lambda: (s := app.state()).get("topics-bar") == expected and s,
+        )
+
+    app.action("auto-window-size", "(1280, 800)")
+    topics_bar(["left", "true"])
+    time.sleep(0.5)
+    app.screenshot("forum-topic-wide")
+    app.action("auto-window-size", "(360, 720)")
+    topics_bar(["top", "false"])
+    time.sleep(0.5)
+    app.screenshot("forum-topic-phone")
+
+    # Or where the preferences say.
+    app.action("auto-window-size", "(1280, 800)")
+    app.action("auto-set-string", "('forum-topics-position', 'top')")
+    topics_bar(["top", "true"])
+    time.sleep(0.5)
+    app.screenshot("forum-topic-wide-top")
+    app.action("auto-set-string", "('forum-topics-position', 'hidden')")
+    topics_bar(None)
+    app.action("auto-set-string", "('forum-topics-position', 'auto')")
+    topics_bar(["left", "true"])
+
     app.action("auto-send-text", "'Thanks for the fix'")
     app.wait_for(
         "the sent message in the topic",

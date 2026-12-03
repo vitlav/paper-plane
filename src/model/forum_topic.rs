@@ -392,9 +392,14 @@ impl ForumTopicList {
 
         match removed_from {
             Some(old) if old == position => {}
+            // The list is already in its final state, so the move is told
+            // as one change of the range between both positions: two signals
+            // would describe a list that never existed, which list views
+            // don't survive.
             Some(old) => {
-                self.items_changed(old, 1, 0);
-                self.items_changed(position, 0, 1);
+                let start = old.min(position);
+                let n_items = old.abs_diff(position) + 1;
+                self.items_changed(start, n_items, n_items);
             }
             None => self.items_changed(position, 0, 1),
         }
@@ -558,10 +563,35 @@ mod tests {
             };
             assert_eq!(names(&list), ["News", "Off-topic", "General"]);
 
+            // A copy that follows the signals of the list, as list views do.
+            let mirror = std::rc::Rc::new(std::cell::RefCell::new(names(&list)));
+            list.connect_items_changed(glib::clone!(
+                #[strong]
+                mirror,
+                move |list, position, removed, added| {
+                    let (position, removed) = (position as usize, removed as usize);
+                    let added = (position..position + added as usize).map(|i| {
+                        list.item(i as u32)
+                            .and_downcast::<ForumTopic>()
+                            .unwrap()
+                            .name()
+                    });
+                    mirror
+                        .borrow_mut()
+                        .splice(position..position + removed, added.collect::<Vec<_>>());
+                }
+            ));
+
             // A new message moves the topic up.
             list.upsert(forum_topic(-100, 1, "General", 40, true));
             assert_eq!(names(&list), ["General", "News", "Off-topic"]);
             assert_eq!(list.n_items(), 3);
+            assert_eq!(*mirror.borrow(), names(&list));
+
+            // And an older one moves it down.
+            list.upsert(forum_topic(-100, 1, "General", 25, true));
+            assert_eq!(names(&list), ["News", "General", "Off-topic"]);
+            assert_eq!(*mirror.borrow(), names(&list));
         });
     }
 

@@ -22,6 +22,17 @@ use crate::model;
 use crate::ui;
 use crate::utils;
 
+/// Where the topic bars are shown, as (left, top), for the value of the
+/// `forum-topics-position` setting and the width of the view.
+fn topics_bar_placement(position: &str, narrow: bool) -> (bool, bool) {
+    match position {
+        "left" => (true, false),
+        "top" => (false, true),
+        "hidden" => (false, false),
+        _ => (!narrow, narrow),
+    }
+}
+
 /// The number of messages requested when the viewport is first filled with
 /// messages. If it is not enough, smaller chunks are requested until it is.
 const INITIAL_LOAD_LIMIT: i32 = 30;
@@ -66,6 +77,15 @@ mod imp {
         /// Whether the chat picker of the forwarding is open. Escape then
         /// belongs to the dialog, not to the selection behind it.
         pub(super) is_picking_chat: Cell<bool>,
+        /// Whether the view is narrow, as on phones, see `narrow`.
+        pub(super) narrow: Cell<bool>,
+        /// The settings, kept to follow `forum-topics-position`. They are
+        /// missing in unit tests, which have no settings schema.
+        pub(super) settings: OnceCell<Option<gio::Settings>>,
+        #[template_child]
+        pub(super) top_topics_bar: TemplateChild<ui::ForumTopicsBar>,
+        #[template_child]
+        pub(super) side_topics_bar: TemplateChild<ui::ForumTopicsBar>,
         #[template_child]
         pub(super) header_stack: TemplateChild<gtk::Stack>,
         #[template_child]
@@ -206,6 +226,9 @@ mod imp {
                     glib::ParamSpecBoolean::builder("is-secret-chat")
                         .read_only()
                         .build(),
+                    glib::ParamSpecBoolean::builder("narrow")
+                        .explicit_notify()
+                        .build(),
                 ]
             })
         }
@@ -220,6 +243,7 @@ mod imp {
                 }
                 "topic" => obj.set_topic(value.get().unwrap()),
                 "sticky" => obj.set_sticky(value.get().unwrap()),
+                "narrow" => obj.set_narrow(value.get().unwrap()),
                 _ => unimplemented!(),
             }
         }
@@ -233,6 +257,7 @@ mod imp {
                 "topic-name" => obj.topic_name().to_value(),
                 "sticky" => obj.sticky().to_value(),
                 "is-secret-chat" => obj.is_secret_chat().to_value(),
+                "narrow" => obj.narrow().to_value(),
                 _ => unimplemented!(),
             }
         }
@@ -243,6 +268,7 @@ mod imp {
             let obj = self.obj();
 
             obj.setup_expressions();
+            obj.setup_topics_bars();
 
             // Clicking or tapping the title opens the profile, as in Telegram.
             // On phones the menu is otherwise the only way to it.
@@ -993,6 +1019,87 @@ impl ChatHistory {
         }
     }
 
+    /// Whether the view is narrow: the topics of a forum are then shown as
+    /// icons at the top, see `update_topics_bars`.
+    pub(crate) fn narrow(&self) -> bool {
+        self.imp().narrow.get()
+    }
+
+    pub(crate) fn set_narrow(&self, narrow: bool) {
+        if self.narrow() == narrow {
+            return;
+        }
+        self.imp().narrow.set(narrow);
+        self.update_topics_bars();
+        self.notify("narrow");
+    }
+
+    fn setup_topics_bars(&self) {
+        let imp = self.imp();
+
+        for bar in [&*imp.top_topics_bar, &*imp.side_topics_bar] {
+            bar.connect_topic_activated(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, topic| obj.set_topic(Some(topic))
+            ));
+        }
+
+        let settings = imp.settings.get_or_init(|| {
+            gio::SettingsSchemaSource::default()
+                .and_then(|source| source.lookup(crate::config::APP_ID, true))
+                .map(|_| gio::Settings::new(crate::config::APP_ID))
+        });
+        if let Some(settings) = settings {
+            settings.connect_changed(
+                Some("forum-topics-position"),
+                clone!(
+                    #[weak(rename_to = obj)]
+                    self,
+                    move |_, _| obj.update_topics_bars()
+                ),
+            );
+        }
+
+        self.connect_notify_local(Some("topic"), |obj, _| obj.update_topics_bars());
+    }
+
+    /// Shows the other topics of a forum beside the messages of a topic: on
+    /// the left with their names when there is room, at the top as icons
+    /// otherwise, or as the `forum-topics-position` setting says.
+    fn update_topics_bars(&self) {
+        let imp = self.imp();
+        let narrow = self.narrow();
+        let position = imp
+            .settings
+            .get()
+            .and_then(Option::as_ref)
+            .map(|settings| settings.string("forum-topics-position"));
+
+        let (left, top) = topics_bar_placement(position.as_deref().unwrap_or("auto"), narrow);
+        let in_topic = self.topic().is_some();
+
+        imp.side_topics_bar.set_visible(in_topic && left);
+        imp.side_topics_bar.set_show_names(!narrow);
+        imp.top_topics_bar.set_visible(in_topic && top);
+        imp.top_topics_bar.set_show_names(!narrow);
+    }
+
+    /// The scrolled window of the messages.
+    pub(crate) fn scrolled_window(&self) -> gtk::ScrolledWindow {
+        self.imp().scrolled_window.get()
+    }
+
+    /// Where the other topics of a forum are shown, "left" or "top", and
+    /// whether with their names, if they are shown.
+    pub(crate) fn topics_bar(&self) -> Option<(&'static str, bool)> {
+        let imp = self.imp();
+        [("left", &*imp.side_topics_bar), ("top", &*imp.top_topics_bar)]
+            .into_iter()
+            .find(|(_, bar)| bar.is_visible())
+            .map(|(position, bar)| (position, bar.show_names()))
+    }
+
     fn replace_topic(&self, topic: Option<&model::ForumTopic>) {
         let imp = self.imp();
 
@@ -1712,6 +1819,18 @@ mod tests {
         assert_eq!(revoke_of_response("everyone"), Some(true));
         assert_eq!(revoke_of_response("cancel"), None);
         assert_eq!(revoke_of_response(""), None);
+    }
+
+    /// Automatically the topics are on the left when there is room, and at
+    /// the top otherwise; the other positions ignore the width.
+    #[test]
+    fn topics_bar_follows_the_setting_and_the_width() {
+        assert_eq!(topics_bar_placement("auto", false), (true, false));
+        assert_eq!(topics_bar_placement("auto", true), (false, true));
+        assert_eq!(topics_bar_placement("left", true), (true, false));
+        assert_eq!(topics_bar_placement("top", false), (false, true));
+        assert_eq!(topics_bar_placement("hidden", false), (false, false));
+        assert_eq!(topics_bar_placement("unknown", false), (true, false));
     }
 }
 
