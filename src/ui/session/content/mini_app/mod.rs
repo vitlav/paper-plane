@@ -13,6 +13,9 @@
 //!   (camera, microphone, location, notifications, clipboard);
 //! - the name of the bot and the close button are always visible, and the
 //!   popups of the page carry the name of the bot.
+//!
+//! A Mini App opens in a dialog over the chat, and can be moved to a window
+//! of its own, where the page goes on without reloading.
 
 pub(crate) mod bridge;
 
@@ -34,6 +37,7 @@ use webkit::prelude::*;
 use self::bridge::Event;
 use self::bridge::Reply;
 use super::bot_keyboard;
+use super::ChatHistory;
 use crate::i18n::gettext_f;
 use crate::model;
 use crate::strings;
@@ -154,7 +158,7 @@ pub(crate) async fn open(
         Ok((launch_id, url)) => {
             let mini_app = MiniApp::new(parent.as_ref(), bot, launch, launch_id, &url, theme);
             mini_app.web_view().load_uri(&url);
-            mini_app.present(Some(parent));
+            mini_app.present_in_dialog(parent.as_ref());
         }
         Err(e) => {
             log::warn!("Could not open the Mini App of bot {}: {e:?}", bot.id());
@@ -163,12 +167,23 @@ pub(crate) async fn open(
     }
 }
 
+/// What shows a Mini App.
+#[derive(Debug, Clone)]
+enum Host {
+    /// A dialog over the window of the chat, at first.
+    Dialog(adw::Dialog),
+    /// A window of its own, once the user detached it.
+    Window(adw::ApplicationWindow),
+}
+
 mod imp {
     use super::*;
 
     #[derive(Debug, Default)]
     pub(crate) struct MiniApp {
         pub(super) parent: glib::WeakRef<gtk::Widget>,
+        /// The chat the Mini App was opened from, if any.
+        pub(super) chat: RefCell<Option<model::Chat>>,
         pub(super) bot: OnceCell<model::User>,
         pub(super) launch: OnceCell<Launch>,
         pub(super) launch_id: Cell<Option<i64>>,
@@ -178,6 +193,13 @@ mod imp {
         pub(super) limiter: RefCell<bridge::RateLimiter>,
         pub(super) theme: Cell<Option<bridge::Theme>>,
         pub(super) theme_handler: RefCell<Option<glib::SignalHandlerId>>,
+        pub(super) client_handler: RefCell<Option<(model::Client, glib::SignalHandlerId)>>,
+        pub(super) host: RefCell<Option<Host>>,
+        /// Whether the page asked to confirm closing it.
+        pub(super) need_confirmation: Cell<bool>,
+        /// Whether the window is closing without a confirmation.
+        pub(super) closing: Cell<bool>,
+        pub(super) shut_down: Cell<bool>,
         pub(super) popup_open: Cell<bool>,
         pub(super) data_sent: Cell<bool>,
         /// The URLs the user agreed to download.
@@ -187,6 +209,7 @@ mod imp {
         pub(super) toast_overlay: adw::ToastOverlay,
         pub(super) back_button: gtk::Button,
         pub(super) settings_button: gtk::Button,
+        pub(super) detach_button: gtk::Button,
         pub(super) main_button: gtk::Button,
         pub(super) main_button_revealer: gtk::Revealer,
         pub(super) title: adw::WindowTitle,
@@ -196,16 +219,155 @@ mod imp {
     impl ObjectSubclass for MiniApp {
         const NAME: &'static str = "PaplMiniApp";
         type Type = super::MiniApp;
-        type ParentType = adw::Dialog;
+        type ParentType = adw::Bin;
     }
 
-    impl ObjectImpl for MiniApp {}
-    impl WidgetImpl for MiniApp {}
+    impl ObjectImpl for MiniApp {
+        fn dispose(&self) {
+            self.obj().shut_down();
+        }
+    }
 
-    impl AdwDialogImpl for MiniApp {
-        fn close_attempt(&self) {
-            let obj = self.obj().clone();
-            utils::spawn(async move {
+    impl WidgetImpl for MiniApp {}
+    impl BinImpl for MiniApp {}
+}
+
+glib::wrapper! {
+    /// A Mini App of a bot, in a dialog over the window of the chat or in a
+    /// window of its own.
+    pub(crate) struct MiniApp(ObjectSubclass<imp::MiniApp>)
+        @extends gtk::Widget, adw::Bin,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl MiniApp {
+    fn new(
+        parent: &gtk::Widget,
+        bot: &model::User,
+        launch: Launch,
+        launch_id: Option<i64>,
+        url: &str,
+        theme: bridge::Theme,
+    ) -> Self {
+        let obj: Self = glib::Object::new();
+        let imp = obj.imp();
+        imp.parent.set(Some(parent));
+        let chat = match &launch {
+            Launch::Chat(chat) => Some(chat.clone()),
+            Launch::Keyboard { .. } => parent
+                .ancestor(ChatHistory::static_type())
+                .and_downcast::<ChatHistory>()
+                .and_then(|history| history.chat()),
+        };
+        imp.chat.replace(chat);
+        imp.bot.set(bot.clone()).unwrap();
+        imp.launch.set(launch).unwrap();
+        imp.launch_id.set(launch_id);
+        imp.origin.set(url.to_owned()).unwrap();
+        imp.token.set(bridge::new_token()).unwrap();
+        imp.theme.set(Some(theme));
+
+        obj.build_ui();
+
+        // The Mini App goes with the session, when the user logs out
+        let client = bot.session_().client_();
+        let handler = client.connect_state_notify(clone!(
+            #[weak]
+            obj,
+            move |client| {
+                if !client.state().is_some_and(|state| state.is::<model::ClientStateSession>()) {
+                    obj.force_close();
+                }
+            }
+        ));
+        imp.client_handler.replace(Some((client, handler)));
+        obj
+    }
+
+    /// Shows the Mini App in a dialog over the window of `parent`.
+    fn present_in_dialog(&self, parent: &gtk::Widget) {
+        let dialog = adw::Dialog::builder()
+            .title(self.bot_name())
+            .content_width(420)
+            .content_height(680)
+            .can_close(!self.imp().need_confirmation.get())
+            .child(self)
+            .build();
+        dialog.connect_close_attempt(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| obj.confirm_close()
+        ));
+        dialog.connect_closed(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |dialog| {
+                // Not when the Mini App moved to a window
+                if dialog.child().as_ref() == Some(obj.upcast_ref()) {
+                    obj.shut_down();
+                }
+            }
+        ));
+        self.imp().host.replace(Some(Host::Dialog(dialog.clone())));
+        self.imp().detach_button.set_visible(true);
+        dialog.present(Some(parent));
+    }
+
+    /// Moves the Mini App from its dialog to a window of its own. The page
+    /// goes on: it is the same view, in another window.
+    fn detach(&self) {
+        let imp = self.imp();
+        let Some(Host::Dialog(dialog)) = imp.host.borrow().clone() else {
+            return;
+        };
+        let application = imp
+            .parent
+            .upgrade()
+            .and_then(|parent| parent.root())
+            .and_downcast::<gtk::Window>()
+            .and_then(|window| window.application())
+            .or_else(|| gio::Application::default().and_downcast::<gtk::Application>());
+        let (width, height) = (self.width().max(420), self.height().max(680));
+
+        dialog.set_child(gtk::Widget::NONE);
+        let window = adw::ApplicationWindow::builder()
+            .title(self.bot_name())
+            .default_width(width)
+            .default_height(height)
+            .content(self)
+            .build();
+        window.set_application(application.as_ref());
+        window.connect_close_request(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_| obj.window_close_request()
+        ));
+        imp.host.replace(Some(Host::Window(window.clone())));
+        imp.detach_button.set_visible(false);
+
+        dialog.force_close();
+        window.present();
+    }
+
+    fn window_close_request(&self) -> glib::Propagation {
+        let imp = self.imp();
+        if imp.closing.get() || !imp.need_confirmation.get() {
+            self.shut_down();
+            glib::Propagation::Proceed
+        } else {
+            self.confirm_close();
+            glib::Propagation::Stop
+        }
+    }
+
+    /// Asks whether to close a page that asked for it.
+    fn confirm_close(&self) {
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
                 let dialog = adw::AlertDialog::builder()
                     .heading(gettext_f("Close {bot}?", &[("bot", &obj.bot_name())]))
                     .body(gettext("Changes that you made may not be saved."))
@@ -219,60 +381,60 @@ mod imp {
                 if dialog.choose_future(Some(&obj)).await == "close" {
                     obj.force_close();
                 }
-            });
-        }
+            }
+        ));
+    }
 
-        fn closed(&self) {
-            let obj = self.obj();
-            if let Some(handler) = self.theme_handler.take() {
-                adw::StyleManager::default().disconnect(handler);
-            }
-            if let Some(web_view) = self.web_view.get() {
-                web_view.terminate_web_process();
-            }
-            if let Some(launch_id) = self.launch_id.take() {
-                let client_id = obj.bot().session_().client_().id();
-                utils::spawn(async move {
-                    if let Err(e) = tdlib::functions::close_web_app(launch_id, client_id).await {
-                        log::warn!("Error closing a Mini App: {e:?}");
-                    }
-                });
-            }
+    fn set_need_confirmation(&self, need_confirmation: bool) {
+        self.imp().need_confirmation.set(need_confirmation);
+        if let Some(Host::Dialog(dialog)) = &*self.imp().host.borrow() {
+            dialog.set_can_close(!need_confirmation);
         }
     }
-}
 
-glib::wrapper! {
-    /// A Mini App of a bot, over the window of the chat.
-    pub(crate) struct MiniApp(ObjectSubclass<imp::MiniApp>)
-        @extends gtk::Widget, adw::Dialog,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
-}
+    /// Closes the Mini App without asking.
+    fn force_close(&self) {
+        let host = self.imp().host.borrow().clone();
+        match host {
+            Some(Host::Dialog(dialog)) => {
+                dialog.force_close();
+            }
+            Some(Host::Window(window)) => {
+                // Not `close()`: with a dialog open, the window would only
+                // close the dialog
+                self.imp().closing.set(true);
+                window.destroy();
+                self.shut_down();
+            }
+            None => self.shut_down(),
+        }
+    }
 
-impl MiniApp {
-    fn new(
-        parent: &gtk::Widget,
-        bot: &model::User,
-        launch: Launch,
-        launch_id: Option<i64>,
-        url: &str,
-        theme: bridge::Theme,
-    ) -> Self {
-        let obj: Self = glib::Object::builder()
-            .property("content-width", 420)
-            .property("content-height", 680)
-            .build();
-        let imp = obj.imp();
-        imp.parent.set(Some(parent));
-        imp.bot.set(bot.clone()).unwrap();
-        imp.launch.set(launch).unwrap();
-        imp.launch_id.set(launch_id);
-        imp.origin.set(url.to_owned()).unwrap();
-        imp.token.set(bridge::new_token()).unwrap();
-        imp.theme.set(Some(theme));
-
-        obj.build_ui();
-        obj
+    /// Ends the page, once the Mini App is closed.
+    fn shut_down(&self) {
+        let imp = self.imp();
+        if imp.shut_down.replace(true) {
+            return;
+        }
+        // The host holds the Mini App, which holds the host
+        imp.host.take();
+        if let Some(handler) = imp.theme_handler.take() {
+            adw::StyleManager::default().disconnect(handler);
+        }
+        if let Some((client, handler)) = imp.client_handler.take() {
+            client.disconnect(handler);
+        }
+        if let Some(web_view) = imp.web_view.get() {
+            web_view.terminate_web_process();
+        }
+        if let Some(launch_id) = imp.launch_id.take() {
+            let client_id = self.bot().session_().client_().id();
+            utils::spawn(async move {
+                if let Err(e) = tdlib::functions::close_web_app(launch_id, client_id).await {
+                    log::warn!("Error closing a Mini App: {e:?}");
+                }
+            });
+        }
     }
 
     fn bot(&self) -> &model::User {
@@ -290,7 +452,6 @@ impl MiniApp {
     fn build_ui(&self) {
         let imp = self.imp();
         let name = self.bot_name();
-        self.set_title(&name);
 
         imp.title.set_title(&name);
         imp.title.set_subtitle(&gettext("Mini App"));
@@ -313,8 +474,18 @@ impl MiniApp {
             move |_| obj.send(&Reply::new("settings_button_pressed", json!({})))
         ));
 
+        imp.detach_button.set_icon_name("window-new-symbolic");
+        imp.detach_button.set_tooltip_text(Some(&gettext("Open in a Window")));
+        imp.detach_button.set_visible(false);
+        imp.detach_button.connect_clicked(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| obj.detach()
+        ));
+
         let header_bar = adw::HeaderBar::builder().title_widget(&imp.title).build();
         header_bar.pack_start(&imp.back_button);
+        header_bar.pack_end(&imp.detach_button);
         header_bar.pack_end(&imp.settings_button);
 
         imp.main_button.add_css_class("suggested-action");
@@ -548,7 +719,7 @@ impl MiniApp {
 
     fn viewport(&self) -> Reply {
         let height = self.web_view().height();
-        bridge::viewport_reply(if height > 0 { height } else { self.content_height() })
+        bridge::viewport_reply(if height > 0 { height } else { 680 })
     }
 
     fn handle_event(&self, event: Event) {
@@ -581,7 +752,7 @@ impl MiniApp {
                 imp.settings_button.set_visible(is_visible)
             }
             Event::SetupClosingBehavior { need_confirmation } => {
-                self.set_can_close(!need_confirmation)
+                self.set_need_confirmation(need_confirmation)
             }
             Event::OpenLink { url } => self.offer_external(&url),
             Event::OpenTgLink { path_full } => {
@@ -715,22 +886,42 @@ impl MiniApp {
         ));
     }
 
-    /// Puts `@bot query` into the composer of the chat, where the user can
-    /// still change it or not send it, and closes.
+    /// Puts `@bot query` into the composer of the chat the Mini App was
+    /// opened from, where the user can still change it or not send it, and
+    /// closes.
     fn switch_inline_query(&self, query: &str, chat_types: &[String]) {
+        let imp = self.imp();
         let username = self.bot().username();
-        let parent = self.imp().parent.upgrade();
-        match parent {
-            Some(parent) if chat_types.is_empty() && !username.is_empty() => {
-                let text = bot_keyboard::inline_query_text(&username, query);
-                if parent
-                    .activate_action("chat-history.insert-text", Some(&text.to_variant()))
-                    .is_ok()
-                {
-                    self.force_close();
-                }
+        let chat = imp.chat.borrow().clone();
+        let (Some(chat), true, false) = (chat, chat_types.is_empty(), username.is_empty()) else {
+            self.show_toast(gettext("Choosing a chat is not supported yet"));
+            return;
+        };
+
+        // A window of its own leaves the user free to open another chat
+        if matches!(&*imp.host.borrow(), Some(Host::Window(_))) {
+            if let Some(application) = gio::Application::default() {
+                let client_id = self.bot().session_().client_().id();
+                application.activate_action("select-chat", Some(&(client_id, chat.id()).to_variant()));
             }
-            _ => self.show_toast(gettext("Choosing a chat is not supported yet")),
+        }
+
+        let text = bot_keyboard::inline_query_text(&username, query);
+        let history = imp
+            .parent
+            .upgrade()
+            .and_then(|parent| parent.ancestor(ChatHistory::static_type()))
+            .and_downcast::<ChatHistory>()
+            .filter(|history| history.chat().as_ref() == Some(&chat));
+        match history {
+            Some(history)
+                if history
+                    .activate_action("chat-history.insert-text", Some(&text.to_variant()))
+                    .is_ok() =>
+            {
+                self.force_close();
+            }
+            _ => self.show_toast(gettext("Could not open the chat")),
         }
     }
 
@@ -951,11 +1142,11 @@ pub(crate) fn gtk_check() {
         mini_app.handle_event(Event::SetupClosingBehavior {
             need_confirmation: true,
         });
-        assert!(!mini_app.can_close());
+        assert!(imp.need_confirmation.get());
         mini_app.handle_event(Event::SetupClosingBehavior {
             need_confirmation: false,
         });
-        assert!(mini_app.can_close());
+        assert!(!imp.need_confirmation.get());
 
         // An event without the token of the main frame changes nothing, even
         // from the right origin
@@ -972,7 +1163,8 @@ pub(crate) fn gtk_check() {
         let window = gtk::Window::new();
         window.set_child(Some(&parent));
         window.present();
-        mini_app.present(Some(&parent));
+        mini_app.present_in_dialog(parent.upcast_ref());
+        assert!(imp.detach_button.is_visible());
         mini_app.web_view().load_html(
             r#"<!doctype html><script>
                 window.TelegramWebviewProxy.postEvent("web_app_setup_main_button",
@@ -991,28 +1183,73 @@ pub(crate) fn gtk_check() {
             imp.settings_button.is_visible()
         });
 
+        let run = |script: &str| {
+            let value = std::rc::Rc::new(Cell::new(None));
+            mini_app.web_view().evaluate_javascript(
+                script,
+                None,
+                None,
+                gio::Cancellable::NONE,
+                clone!(
+                    #[strong]
+                    value,
+                    move |result| value.set(Some(result.map(|v| v.to_str().to_string()).ok()))
+                ),
+            );
+            iterate_until(script, &|| {
+                let result = value.take();
+                let done = result.is_some();
+                value.set(result);
+                done
+            });
+            value.take().unwrap()
+        };
+
         // The proxy cannot be replaced by the page
-        let replaced = std::rc::Rc::new(Cell::new(None));
+        assert_eq!(
+            run("window.TelegramWebviewProxy = null; typeof window.TelegramWebviewProxy.postEvent")
+                .as_deref(),
+            Some("function")
+        );
+
+        // Detached, the Mini App goes on in a window of its own, with the
+        // same page
+        run("window.kept = 137; 0");
+        mini_app.handle_event(Event::SetupClosingBehavior {
+            need_confirmation: true,
+        });
+        mini_app.detach();
+        let Some(Host::Window(mini_app_window)) = imp.host.borrow().clone() else {
+            panic!("the Mini App is not in a window");
+        };
+        assert!(!imp.shut_down.get());
+        assert!(!imp.detach_button.is_visible());
+        assert_eq!(mini_app_window.title().as_deref(), Some(imp.title.title().as_str()));
+        assert_eq!(
+            mini_app.root().as_ref(),
+            Some(mini_app_window.upcast_ref::<gtk::Root>())
+        );
+        iterate_until("the Mini App in its window", &|| mini_app.is_mapped());
+        assert_eq!(run("String(window.kept)").as_deref(), Some("137"));
         mini_app.web_view().evaluate_javascript(
-            "window.TelegramWebviewProxy = null; typeof window.TelegramWebviewProxy.postEvent",
+            r#"window.TelegramWebviewProxy.postEvent("web_app_setup_main_button",
+                JSON.stringify({ is_visible: true, is_active: true, text: "Pay 137 again" }));"#,
             None,
             None,
             gio::Cancellable::NONE,
-            clone!(
-                #[strong]
-                replaced,
-                move |result| replaced.set(Some(result.map(|v| v.to_str().to_string()).ok()))
-            ),
+            |_| {},
         );
-        iterate_until("the script", &|| {
-            let value = replaced.take();
-            let done = value.is_some();
-            replaced.set(value);
-            done
+        iterate_until("the bridge in the window", &|| {
+            imp.main_button.label().as_deref() == Some("Pay 137 again")
         });
-        assert_eq!(replaced.take(), Some(Some("function".to_owned())));
+
+        // The window asks before closing a page that wants it
+        mini_app_window.close();
+        assert!(mini_app_window.is_visible());
+        assert!(!imp.shut_down.get());
 
         mini_app.handle_event(Event::Close);
+        iterate_until("the end of the Mini App", &|| imp.shut_down.get());
         window.destroy();
     })
     .expect("a new main context can be acquired");
