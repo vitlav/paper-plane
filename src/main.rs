@@ -7,6 +7,7 @@ mod config;
 mod expressions;
 mod i18n;
 mod model;
+mod rich_message;
 mod strings;
 mod types;
 mod utils;

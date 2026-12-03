@@ -314,10 +314,22 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          nativeBuildInputs = nativeBuildInputsFor pkgs ++ [
+          nativeBuildInputs = [
+            # `cargo +nightly fmt --all` (CONTRIBUTING.md, CI) needs rustup;
+            # here the toolchain argument is dropped, as the rustfmt of the
+            # shell is already the nightly one.
+            (pkgs.writeShellScriptBin "cargo" ''
+              case "''${1-}" in +*) shift ;; esac
+              exec ${pkgs.cargo}/bin/cargo "$@"
+            '')
+          ]
+          ++ nativeBuildInputsFor pkgs
+          ++ [
             pkgs.clippy
             pkgs.rust-analyzer
-            pkgs.rustfmt
+            # The unstable options of .rustfmt.toml (imports_granularity,
+            # group_imports) only apply with a nightly rustfmt.
+            (pkgs.rustfmt.override { asNightly = true; })
           ];
           buildInputs = buildInputsFor pkgs;
         };

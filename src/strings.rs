@@ -452,6 +452,7 @@ pub(crate) fn message_content(message: &model::Message) -> String {
 
     match message.content().0 {
         MessageText(data) => data.text.text,
+        MessageRichMessage(data) => crate::rich_message::plain_text(&data.message),
         MessageLocation(_) => gettext("Location"),
         MessageLiveLocation(_) => gettext("Live Location"),
         MessageAnimation(data) => message_animation(&data.caption.text),
@@ -923,5 +924,31 @@ mod tests {
         assert_eq!(auto_delete_period(365 * 86400), "1 year");
         assert_eq!(auto_delete_period(137 * 60), "137 minutes");
         assert_eq!(auto_delete_period(137), "137 seconds");
+    }
+
+    #[test]
+    fn rich_messages_are_shown_as_plain_text() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+            let paragraph = |text: &str| {
+                tdlib::enums::PageBlock::Paragraph(tdlib::types::PageBlockParagraph {
+                    text: tdlib::enums::RichText::Plain(tdlib::types::RichTextPlain {
+                        text: text.to_owned(),
+                    }),
+                })
+            };
+            let content = tdlib::enums::MessageContent::MessageRichMessage(
+                tdlib::types::MessageRichMessage {
+                    message: tdlib::types::RichMessage {
+                        blocks: vec![paragraph("137"), paragraph("<b>")],
+                        is_rtl: false,
+                        is_full: true,
+                    },
+                },
+            );
+            let message = model::Message::new(&chat, message(ME, 1, DAY, 0, content));
+            assert_eq!(message_content(&message), "137\n<b>");
+        });
     }
 }

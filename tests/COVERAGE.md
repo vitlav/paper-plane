@@ -174,6 +174,20 @@ the scrolling drag cancelling the tap, the sticker of a custom emoji from a real
 TDLib (the fake has none, so the picture stays empty) and the narrow layout of
 the menu on a phone.
 
+Rich messages (`messageRichMessage`: the blocks rendered as Pango markup in the
+text bubble, plain text in the chat list, replies and notifications):
+`unit:rich_message::tests::paragraphs_are_formatted_and_escaped`,
+`unit:rich_message::tests::partial_messages_end_with_an_ellipsis`,
+`unit:rich_message::tests::links_are_escaped`,
+`unit:rich_message::tests::lists_are_numbered_and_nested`,
+`unit:rich_message::tests::quotes_prefix_each_line`,
+`unit:rich_message::tests::table_columns_are_aligned`,
+`unit:rich_message::tests::markup_is_valid_pango`,
+`unit:strings::tests::rich_messages_are_shown_as_plain_text`, and the
+`rich message:` mutations. Not covered: fetching the full message of a partial
+one (`getFullRichMessage`, the fake TDLib has no rich messages) and the bubble
+in a running application.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is
