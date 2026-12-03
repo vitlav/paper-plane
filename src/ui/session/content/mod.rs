@@ -7,6 +7,7 @@ mod chat_history_row;
 mod chat_info_window;
 mod chat_picker_dialog;
 mod event_row;
+mod forum_topic_icon;
 mod forum_topics_bar;
 mod forum_topics_view;
 mod media_viewer;
@@ -270,6 +271,7 @@ pub(crate) fn gtk_checks() {
     chat_history::gtk_check();
     forum_topics_view::gtk_check();
     forum_topics_bar::gtk_check();
+    forum_topic_icon::gtk_check();
     chat_action_bar::gtk_check();
     message_selection::gtk_check();
     chat_picker_dialog::gtk_check();

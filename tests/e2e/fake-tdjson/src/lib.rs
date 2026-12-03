@@ -321,6 +321,28 @@ impl Engine {
         );
     }
 
+    /// The emoji of the icon of the topic `topic_id` of any forum.
+    fn topic_icon(&self, topic_id: i32) -> Option<&str> {
+        self.scenario
+            .chats
+            .iter()
+            .filter_map(|chat| chat.forum.as_ref())
+            .flat_map(|forum| &forum.topics)
+            .find(|topic| topic.id == topic_id)
+            .and_then(|topic| topic.icon.as_deref())
+    }
+
+    /// The messages of a forum topic that mention the user and were not seen.
+    fn topic_unread_mention_count(&self, chat_id: i64, topic_id: i32) -> i32 {
+        let topic = scenario::message_topic(topic_id);
+        self.messages.get(&chat_id).map_or(0, |messages| {
+            messages
+                .values()
+                .filter(|m| m.contains_unread_mention && m.topic_id == topic)
+                .count()
+        }) as i32
+    }
+
     /// The messages of a chat that mention the user and were not seen.
     fn unread_mention_count(&self, chat_id: i64) -> i32 {
         self.messages
@@ -411,7 +433,7 @@ impl Engine {
                 is_pinned: spec.pinned,
                 last_read_inbox_message_id: newest_viewed,
                 last_read_outbox_message_id: 0,
-                unread_mention_count: 0,
+                unread_mention_count: self.topic_unread_mention_count(chat_id, spec.id),
                 unread_reaction_count: 0,
                 unread_poll_vote_count: 0,
                 notification_settings: scenario::notification_settings(),
@@ -933,12 +955,6 @@ impl Engine {
                     enums::AvailableReactions::AvailableReactions(scenario::available_reactions());
                 self.emit(client_id, reactions, extra);
             }
-            // No stickers: the app keeps the place of a custom emoji empty.
-            "getCustomEmojiStickers" => {
-                let stickers =
-                    enums::Stickers::Stickers(types::Stickers { stickers: vec![] });
-                self.emit(client_id, stickers, extra);
-            }
             "sendMessage" => self.send_message(client_id, request, extra),
             // A group without bots, nor anything else of interest.
             "getSupergroupFullInfo" => {
@@ -1008,6 +1024,26 @@ impl Engine {
                         next_offset_message_id: 0,
                         next_offset_forum_topic_id: 0,
                     }),
+                    extra,
+                );
+            }
+            // Only the icons of the topics have stickers; the app keeps the
+            // place of any other custom emoji empty.
+            "getCustomEmojiStickers" => {
+                let stickers = request["custom_emoji_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_i64().or_else(|| id.as_str()?.parse().ok()))
+                    .filter_map(|id| {
+                        let topic_id = scenario::topic_of_icon(id)?;
+                        let emoji = self.topic_icon(topic_id)?;
+                        Some(scenario::topic_icon_sticker(topic_id, emoji, EMOJI.len() as i64))
+                    })
+                    .collect();
+                self.emit(
+                    client_id,
+                    enums::Stickers::Stickers(types::Stickers { stickers }),
                     extra,
                 );
             }
@@ -1106,9 +1142,13 @@ impl Engine {
     /// The messages of a chat like `getChatHistory`: from `from` (the newest
     /// when 0) toward older ones, shifted by `offset` (negative for newer
     /// ones), newest first.
-    /// Whether the file is the sticker of an animated emoji of a message.
+    /// Whether the file is the sticker of an animated emoji of a message or
+    /// of the icon of a topic.
     fn is_sticker_file(&self, file_id: i32) -> bool {
-        self.messages
+        let topic_icon_files = scenario::topic_icon_file_id(1)..scenario::topic_icon_file_id(10_000);
+        (topic_icon_files.contains(&file_id)
+            && self.topic_icon(file_id - scenario::topic_icon_file_id(0)).is_some())
+            || self.messages
             .values()
             .flat_map(|chat| chat.values())
             .any(|message| match &message.content {
@@ -1153,6 +1193,7 @@ impl Engine {
                 let (last_read, unread) = self.topic_read_state(chat_id, topic);
                 topic_.last_read_inbox_message_id = last_read;
                 topic_.unread_count = unread;
+                topic_.unread_mention_count = self.topic_unread_mention_count(chat_id, topic.id);
                 topic_
             })
             .collect();

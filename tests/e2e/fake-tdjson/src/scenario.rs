@@ -132,10 +132,49 @@ pub struct TopicSpec {
     pub closed: bool,
     #[serde(default)]
     pub unread: i32,
+    /// The emoji of the custom emoji that is the icon of the topic; without
+    /// one the topic has the default icon.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// The id of the General topic of a forum.
 pub const GENERAL_TOPIC_ID: i32 = 1;
+
+/// The custom emoji of the icon of the topic `topic_id`.
+pub fn topic_icon_id(topic_id: i32) -> i64 {
+    1_370_000 + i64::from(topic_id)
+}
+
+/// The topic whose icon is the custom emoji `id`, if it is one.
+pub fn topic_of_icon(id: i64) -> Option<i32> {
+    i32::try_from(id - 1_370_000).ok().filter(|topic_id| *topic_id > 0 && *topic_id < 10_000)
+}
+
+/// The file of the sticker of the custom emoji of the topic `topic_id`.
+pub fn topic_icon_file_id(topic_id: i32) -> i32 {
+    800_000 + topic_id
+}
+
+/// The sticker of the custom emoji of the icon of a topic, animated as the
+/// one of an animated emoji.
+pub fn topic_icon_sticker(topic_id: i32, emoji: &str, size: i64) -> types::Sticker {
+    let file_id = topic_icon_file_id(topic_id);
+    types::Sticker {
+        id: file_id.into(),
+        set_id: 2,
+        width: 100,
+        height: 100,
+        emoji: emoji.to_owned(),
+        format: enums::StickerFormat::Tgs,
+        full_type: enums::StickerFullType::CustomEmoji(types::StickerFullTypeCustomEmoji {
+            custom_emoji_id: topic_icon_id(topic_id),
+            needs_repainting: false,
+        }),
+        thumbnail: None,
+        sticker: file(file_id, None, size),
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageSpec {
@@ -479,7 +518,11 @@ pub fn forum_topic(
             name: spec.name.clone(),
             icon: types::ForumTopicIcon {
                 color: 0x6FB9F0,
-                custom_emoji_id: 0,
+                custom_emoji_id: if spec.icon.is_some() {
+                    topic_icon_id(spec.id)
+                } else {
+                    0
+                },
             },
             creation_date: 0,
             creator_id: enums::MessageSender::User(types::MessageSenderUser {

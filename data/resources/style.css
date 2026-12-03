@@ -75,6 +75,17 @@ chatfolderbar .navigation-tabbar row chatfolderrow {
   font-feature-settings: "tnum";
 }
 
+/* The topics in which the user was mentioned (the chat list has its own). */
+.unread-mention-count {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+  border-radius: 9999px;
+  min-width: 1.7em;
+  padding: 2px 0;
+  font-size: small;
+  font-weight: bold;
+}
+
 .selected-avatar avatar {
   border: 2px solid @accent_bg_color;
 }

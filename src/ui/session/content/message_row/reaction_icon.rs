@@ -48,7 +48,7 @@ fn emoji_label(text: &str) -> gtk::Widget {
         .upcast()
 }
 
-fn custom_emoji(id: i64, session: Option<model::ClientStateSession>, size: i32) -> gtk::Widget {
+pub(crate) fn custom_emoji(id: i64, session: Option<model::ClientStateSession>, size: i32) -> gtk::Widget {
     // A box of a fixed size, so that the chip does not grow when the sticker
     // arrives.
     let frame = gtk::Box::builder()

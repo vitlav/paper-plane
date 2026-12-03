@@ -1115,6 +1115,19 @@ def test_forum_is_split_into_topics(app):
     ], topics
     assert not app.requests("getChatHistory"), "the messages of the whole forum were loaded"
     assert app.requests("getForumTopics"), "the topics were not requested"
+    # The topic in which the user was mentioned is marked, and a topic with
+    # a custom emoji as its icon shows it.
+    rows = {t[1]: t for t in topics}
+    assert rows["Bug Reports"][3] == "1", topics
+    assert rows["Off-topic"][4] == "1370004", topics
+    assert all(rows[name][4] == "0" for name in ("General", "Bug Reports")), topics
+    app.wait_for(
+        "the custom emoji of the topic icon",
+        lambda: any(
+            1370004 in [int(i) for i in r["request"]["custom_emoji_ids"]]
+            for r in app.requests("getCustomEmojiStickers")
+        ),
+    )
     time.sleep(0.5)  # The crossfade from the spinner to the list.
     app.screenshot("forum-topics")
 
@@ -1205,7 +1218,7 @@ def test_reading_a_topic_resets_its_unread_count(app):
     app.wait_until_logged_in()
     app.open_chat(-1001370)
     topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
-    assert ["3", "Bug Reports", "1"] in topics, topics
+    assert ["3", "Bug Reports", "1", "1", "0"] in topics, topics
 
     app.action("auto-open-topic", "int32 3")
     app.wait_for(
@@ -1222,15 +1235,16 @@ def test_reading_a_topic_resets_its_unread_count(app):
         for v in views
     ), views
     app.wait_for(
-        "the topic without unread messages in the list",
-        lambda: ["3", "Bug Reports", "0"] in topic_rows(app),
+        "the topic without unread messages and mentions in the list",
+        lambda: ["3", "Bug Reports", "0", "0", "0"] in topic_rows(app),
     )
     app.quit()
     app.assert_all_requests_supported()
 
 
 def topic_rows(app):
-    """The topics of the open forum (id, name, unread), from state.txt."""
+    """The topics of the open forum (id, name, unread, unread mentions, custom
+    emoji of the icon), from state.txt."""
     path = app.out / "state.txt"
     path.unlink(missing_ok=True)
     app.action("auto-state")
