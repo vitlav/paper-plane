@@ -12,6 +12,7 @@ use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
 
 use crate::ui;
+use crate::utils;
 
 const OBJECT_REPLACEMENT_CHARACTER: char = '\u{FFFC}';
 /// Follows the spacer in the text view, see `fill_text_view`.
@@ -162,8 +163,11 @@ mod imp {
 
             // While selecting, a link must not open, whatever activates it.
             let weak = self.obj().downgrade();
-            self.label.connect_activate_link(move |_, _| {
-                if weak.upgrade().is_some_and(|obj| obj.is_selecting()) {
+            self.label.connect_activate_link(move |_, uri| {
+                let Some(obj) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                if obj.is_selecting() || obj.open_telegram_link(uri) {
                     glib::Propagation::Stop
                 } else {
                     glib::Propagation::Proceed
@@ -642,12 +646,35 @@ impl MessageLabel {
         }
 
         if let Some(uri) = self.link_at(x, y) {
+            if self.open_telegram_link(&uri) {
+                return;
+            }
             gtk::UriLauncher::new(&uri).launch(
                 self.root().and_downcast_ref::<gtk::Window>(),
                 gio::Cancellable::NONE,
                 |_| {},
             );
         }
+    }
+
+    /// Opens a link of Telegram in the application. Returns whether `uri` was
+    /// one.
+    fn open_telegram_link(&self, uri: &str) -> bool {
+        if !ui::telegram_link::is_telegram_link(uri) {
+            return false;
+        }
+        let Some(session) = ui::telegram_link::session_of(self) else {
+            return false;
+        };
+        let uri = uri.to_owned();
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                ui::telegram_link::open(obj.upcast_ref(), &session, &uri, false).await;
+            }
+        ));
+        true
     }
 
     pub(crate) fn add_label_class(&self, class: &str) {

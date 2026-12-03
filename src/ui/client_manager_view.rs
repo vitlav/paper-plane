@@ -177,6 +177,18 @@ impl ClientManagerView {
         ));
     }
 
+    /// The view of the active session, once the user is logged in.
+    pub(crate) fn session(&self) -> Option<ui::Session> {
+        let mut child = self.first_child();
+        while let Some(c) = child {
+            if let Ok(session) = c.clone().downcast::<ui::Session>() {
+                return session.model().is_some().then_some(session);
+            }
+            child = c.first_child();
+        }
+        None
+    }
+
     pub(crate) fn select_chat(&self, client_id: ClientId, chat_id: ChatId) {
         if self
             .active_client()

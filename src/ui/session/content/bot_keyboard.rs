@@ -270,7 +270,7 @@ impl InlineKeyboard {
         };
 
         match kind {
-            Url(data) => confirm_and_open_url(self, &data.url).await,
+            Url(data) => super::telegram_link::open_url(self, &data.url).await,
             LoginUrl(data) => self.log_in(&message, data).await,
             Callback(data) => {
                 let payload = tdlib::enums::CallbackQueryPayload::Data(

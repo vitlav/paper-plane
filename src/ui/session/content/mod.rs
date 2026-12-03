@@ -14,6 +14,7 @@ mod media_viewer_page;
 mod message_row;
 mod message_selection;
 mod send_media_window;
+pub(crate) mod telegram_link;
 
 use std::sync::OnceLock;
 

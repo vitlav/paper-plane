@@ -18,6 +18,7 @@
 //! of its own, where the page goes on without reloading.
 
 pub(crate) mod bridge;
+pub(crate) mod shortcut;
 
 use std::cell::Cell;
 use std::cell::OnceCell;
@@ -37,6 +38,7 @@ use webkit::prelude::*;
 use self::bridge::Event;
 use self::bridge::Reply;
 use super::bot_keyboard;
+use super::telegram_link;
 use super::ChatHistory;
 use crate::i18n::gettext_f;
 use crate::model;
@@ -93,6 +95,7 @@ async fn accept_bot(parent: &impl IsA<gtk::Widget>, bot: &model::User) -> bool {
         return true;
     }
 
+    show_window_of(parent);
     let name = strings::user_display_name(bot, true);
     let dialog = adw::AlertDialog::builder()
         .heading(gettext_f("Open {bot}?", &[("bot", &name)]))
@@ -154,17 +157,177 @@ pub(crate) async fn open(
         }
     };
 
+    show(parent.as_ref(), bot, launch, result, theme, false);
+}
+
+/// Shows the window of `widget`, which a link from outside the application
+/// may have left hidden.
+fn show_window_of(widget: &impl IsA<gtk::Widget>) {
+    if let Some(window) = widget.root().and_downcast::<gtk::Window>() {
+        if !window.is_visible() {
+            window.present();
+        }
+    }
+}
+
+/// Shows the Mini App at the URL TDLib gave, over the window of `parent` or
+/// in a window of its own.
+fn show(
+    parent: &gtk::Widget,
+    bot: &model::User,
+    launch: Launch,
+    result: Result<(Option<i64>, String), tdlib::types::Error>,
+    theme: bridge::Theme,
+    detached: bool,
+) {
     match result {
         Ok((launch_id, url)) => {
-            let mini_app = MiniApp::new(parent.as_ref(), bot, launch, launch_id, &url, theme);
+            let mini_app = MiniApp::new(parent, bot, launch, launch_id, &url, theme);
             mini_app.web_view().load_uri(&url);
-            mini_app.present_in_dialog(parent.as_ref());
+            if detached {
+                mini_app.present_in_window();
+            } else {
+                mini_app.present_in_dialog(parent);
+            }
         }
         Err(e) => {
             log::warn!("Could not open the Mini App of bot {}: {e:?}", bot.id());
-            utils::show_toast(parent, gettext("Could not open the Mini App"));
+            show_window_of(parent);
+            if parent.ancestor(adw::ToastOverlay::static_type()).is_some() {
+                utils::show_toast(parent, gettext("Could not open the Mini App"));
+            }
         }
     }
+}
+
+/// The private chat with `bot`.
+async fn private_chat(bot: &model::User) -> Option<model::Chat> {
+    let session = bot.session_();
+    match tdlib::functions::create_private_chat(bot.id(), false, session.client_().id()).await {
+        Ok(tdlib::enums::Chat::Chat(chat)) => session.try_chat(chat.id),
+        Err(e) => {
+            log::warn!("Error opening the chat of bot {}: {e:?}", bot.id());
+            None
+        }
+    }
+}
+
+/// Opens the main Mini App of `bot`, as a link or a shortcut asks; a bot
+/// without one opens the Mini App of its menu button.
+pub(crate) async fn open_main(
+    parent: &gtk::Widget,
+    bot: &model::User,
+    start_parameter: &str,
+    detached: bool,
+) {
+    if !accept_bot(parent, bot).await {
+        return;
+    }
+    let Some(chat) = private_chat(bot).await else {
+        show(parent, bot, Launch::Keyboard { button_text: String::new() }, Err(not_found()), current_theme(), detached);
+        return;
+    };
+    let client_id = bot.session_().client_().id();
+    let theme = current_theme();
+
+    let has_main_web_app = matches!(
+        &bot.user_type().0,
+        tdlib::enums::UserType::Bot(info) if info.has_main_web_app
+    );
+    let result = if has_main_web_app {
+        tdlib::functions::get_main_web_app(
+            chat.id(),
+            bot.id(),
+            start_parameter.to_owned(),
+            open_parameters(&theme),
+            client_id,
+        )
+        .await
+        .map(|tdlib::enums::MainWebApp::MainWebApp(app)| (None, app.url.url))
+    } else {
+        bot.load_full_info().await;
+        match bot.bot_menu_button() {
+            Some(menu_button) => tdlib::functions::open_web_app(
+                chat.id(),
+                bot.id(),
+                menu_button.0.url,
+                None,
+                None,
+                open_parameters(&theme),
+                client_id,
+            )
+            .await
+            .map(|tdlib::enums::WebAppInfo::WebAppInfo(info)| {
+                (Some(info.launch_id), info.url.url)
+            }),
+            None => Err(not_found()),
+        }
+    };
+    show(parent, bot, Launch::Chat(chat), result, theme, detached);
+}
+
+/// Opens the Mini App of `bot` called `short_name`, as a link asks.
+pub(crate) async fn open_named(
+    parent: &gtk::Widget,
+    bot: &model::User,
+    short_name: &str,
+    start_parameter: &str,
+    detached: bool,
+) {
+    if !accept_bot(parent, bot).await {
+        return;
+    }
+    let client_id = bot.session_().client_().id();
+    let found = match tdlib::functions::search_web_app(bot.id(), short_name.to_owned(), client_id)
+        .await
+    {
+        Ok(tdlib::enums::FoundWebApp::FoundWebApp(found)) => found,
+        Err(e) => {
+            show(parent, bot, Launch::Keyboard { button_text: String::new() }, Err(e), current_theme(), detached);
+            return;
+        }
+    };
+    let allow_write_access = found.request_write_access && {
+        let name = strings::user_display_name(bot, true);
+        confirm_write_access(parent, &name).await
+    };
+    let Some(chat) = private_chat(bot).await else {
+        show(parent, bot, Launch::Keyboard { button_text: String::new() }, Err(not_found()), current_theme(), detached);
+        return;
+    };
+    let theme = current_theme();
+    let result = tdlib::functions::get_web_app_link_url(
+        chat.id(),
+        bot.id(),
+        short_name.to_owned(),
+        start_parameter.to_owned(),
+        allow_write_access,
+        open_parameters(&theme),
+        client_id,
+    )
+    .await
+    .map(|tdlib::enums::WebAppUrl::WebAppUrl(url)| (None, url.url));
+    show(parent, bot, Launch::Chat(chat), result, theme, detached);
+}
+
+fn not_found() -> tdlib::types::Error {
+    tdlib::types::Error {
+        code: 404,
+        message: "No Mini App".to_owned(),
+    }
+}
+
+/// Asks whether the bot may send messages to the user.
+async fn confirm_write_access(parent: &impl IsA<gtk::Widget>, bot_name: &str) -> bool {
+    let dialog = adw::AlertDialog::builder()
+        .heading(gettext_f("Allow {bot} to Message You?", &[("bot", bot_name)]))
+        .body(gettext("The bot will be able to send you messages."))
+        .build();
+    dialog.add_responses(&[("cancel", &gettext("_Cancel")), ("accept", &gettext("_Allow"))]);
+    dialog.set_default_response(Some("accept"));
+    dialog.set_close_response("cancel");
+    dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
+    dialog.choose_future(Some(parent)).await == "accept"
 }
 
 /// What shows a Mini App.
@@ -209,7 +372,7 @@ mod imp {
         pub(super) toast_overlay: adw::ToastOverlay,
         pub(super) back_button: gtk::Button,
         pub(super) settings_button: gtk::Button,
-        pub(super) detach_button: gtk::Button,
+        pub(super) menu_button: gtk::MenuButton,
         pub(super) main_button: gtk::Button,
         pub(super) main_button_revealer: gtk::Revealer,
         pub(super) title: adw::WindowTitle,
@@ -220,6 +383,11 @@ mod imp {
         const NAME: &'static str = "PaplMiniApp";
         type Type = super::MiniApp;
         type ParentType = adw::Bin;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.install_action("mini-app.detach", None, |obj, _, _| obj.detach());
+            klass.install_action("mini-app.add-shortcut", None, |obj, _, _| obj.add_shortcut());
+        }
     }
 
     impl ObjectImpl for MiniApp {
@@ -309,8 +477,13 @@ impl MiniApp {
             }
         ));
         self.imp().host.replace(Some(Host::Dialog(dialog.clone())));
-        self.imp().detach_button.set_visible(true);
+        self.action_set_enabled("mini-app.detach", true);
         dialog.present(Some(parent));
+    }
+
+    /// Whether the Mini App is in its dialog, and can move to a window.
+    fn can_detach(&self) -> bool {
+        matches!(&*self.imp().host.borrow(), Some(Host::Dialog(_)))
     }
 
     /// Moves the Mini App from its dialog to a window of its own. The page
@@ -320,6 +493,19 @@ impl MiniApp {
         let Some(Host::Dialog(dialog)) = imp.host.borrow().clone() else {
             return;
         };
+        let size = (self.width().max(420), self.height().max(680));
+        dialog.set_child(gtk::Widget::NONE);
+        self.present_in_window_of_size(size);
+        dialog.force_close();
+    }
+
+    /// Shows the Mini App in a window of its own.
+    fn present_in_window(&self) {
+        self.present_in_window_of_size((420, 680));
+    }
+
+    fn present_in_window_of_size(&self, (width, height): (i32, i32)) {
+        let imp = self.imp();
         let application = imp
             .parent
             .upgrade()
@@ -327,9 +513,7 @@ impl MiniApp {
             .and_downcast::<gtk::Window>()
             .and_then(|window| window.application())
             .or_else(|| gio::Application::default().and_downcast::<gtk::Application>());
-        let (width, height) = (self.width().max(420), self.height().max(680));
 
-        dialog.set_child(gtk::Widget::NONE);
         let window = adw::ApplicationWindow::builder()
             .title(self.bot_name())
             .default_width(width)
@@ -345,10 +529,27 @@ impl MiniApp {
             move |_| obj.window_close_request()
         ));
         imp.host.replace(Some(Host::Window(window.clone())));
-        imp.detach_button.set_visible(false);
-
-        dialog.force_close();
+        self.action_set_enabled("mini-app.detach", false);
         window.present();
+    }
+
+    /// Adds the Mini App to the applications of the desktop, through the
+    /// portal of the desktop.
+    fn add_shortcut(&self) {
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                match shortcut::install(obj.bot()).await {
+                    Ok(true) => obj.show_toast(gettext("Added to the applications")),
+                    Ok(false) => {}
+                    Err(e) => {
+                        log::warn!("Could not add a Mini App to the applications: {e}");
+                        obj.show_toast(gettext("Could not add the Mini App to the applications"));
+                    }
+                }
+            }
+        ));
     }
 
     fn window_close_request(&self) -> glib::Propagation {
@@ -474,18 +675,19 @@ impl MiniApp {
             move |_| obj.send(&Reply::new("settings_button_pressed", json!({})))
         ));
 
-        imp.detach_button.set_icon_name("window-new-symbolic");
-        imp.detach_button.set_tooltip_text(Some(&gettext("Open in a Window")));
-        imp.detach_button.set_visible(false);
-        imp.detach_button.connect_clicked(clone!(
-            #[weak(rename_to = obj)]
-            self,
-            move |_| obj.detach()
-        ));
+        let menu = gio::Menu::new();
+        menu.append(Some(&gettext("Open in a _Window")), Some("mini-app.detach"));
+        if shortcut::link(&self.bot().username()).is_some() {
+            menu.append(Some(&gettext("_Add to Applications")), Some("mini-app.add-shortcut"));
+        }
+        imp.menu_button.set_icon_name("view-more-symbolic");
+        imp.menu_button.set_tooltip_text(Some(&gettext("Menu")));
+        imp.menu_button.set_menu_model(Some(&menu));
+        self.action_set_enabled("mini-app.detach", false);
 
         let header_bar = adw::HeaderBar::builder().title_widget(&imp.title).build();
         header_bar.pack_start(&imp.back_button);
-        header_bar.pack_end(&imp.detach_button);
+        header_bar.pack_end(&imp.menu_button);
         header_bar.pack_end(&imp.settings_button);
 
         imp.main_button.add_css_class("suggested-action");
@@ -668,6 +870,19 @@ impl MiniApp {
         ));
     }
 
+    /// Opens a link of Telegram the page gave, in the application.
+    fn open_telegram_link(&self, link: String) {
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let session = obj.bot().session_();
+                let detached = !obj.can_detach();
+                telegram_link::open(obj.upcast_ref(), &session, &link, detached).await;
+            }
+        ));
+    }
+
     fn start_download(&self, download: &webkit::Download) {
         let uri = download
             .request()
@@ -754,9 +969,12 @@ impl MiniApp {
             Event::SetupClosingBehavior { need_confirmation } => {
                 self.set_need_confirmation(need_confirmation)
             }
+            Event::OpenLink { url } if telegram_link::is_telegram_link(&url) => {
+                self.open_telegram_link(url)
+            }
             Event::OpenLink { url } => self.offer_external(&url),
             Event::OpenTgLink { path_full } => {
-                self.offer_external(&format!("https://t.me{path_full}"))
+                self.open_telegram_link(format!("https://t.me{path_full}"))
             }
             Event::OpenPopup(popup) => self.open_popup(popup),
             Event::DataSend { data } => self.send_data(data),
@@ -1164,7 +1382,7 @@ pub(crate) fn gtk_check() {
         window.set_child(Some(&parent));
         window.present();
         mini_app.present_in_dialog(parent.upcast_ref());
-        assert!(imp.detach_button.is_visible());
+        assert!(mini_app.can_detach());
         mini_app.web_view().load_html(
             r#"<!doctype html><script>
                 window.TelegramWebviewProxy.postEvent("web_app_setup_main_button",
@@ -1218,12 +1436,14 @@ pub(crate) fn gtk_check() {
         mini_app.handle_event(Event::SetupClosingBehavior {
             need_confirmation: true,
         });
-        mini_app.detach();
+        mini_app
+            .activate_action("mini-app.detach", None)
+            .expect("the menu detaches the Mini App");
         let Some(Host::Window(mini_app_window)) = imp.host.borrow().clone() else {
             panic!("the Mini App is not in a window");
         };
         assert!(!imp.shut_down.get());
-        assert!(!imp.detach_button.is_visible());
+        assert!(!mini_app.can_detach());
         assert_eq!(mini_app_window.title().as_deref(), Some(imp.title.title().as_str()));
         assert_eq!(
             mini_app.root().as_ref(),
