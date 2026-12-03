@@ -594,6 +594,13 @@ impl Application {
             {
                 out.push_str(&format!("content-page\t{view}\n"));
             }
+            if let Some(notice) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+                .and_then(|bar| bar.auto_delete_notice())
+            {
+                out.push_str(&format!("auto-delete-notice\t{notice}\n"));
+            }
             if let Some(model) = chat.history() {
                 out.push_str(&format!(
                     "history\t{}\t{}\n",

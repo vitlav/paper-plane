@@ -1,0 +1,20 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "chats": [
+    {
+      "with": { "id": 1001, "name": "Alice Example" },
+      "auto_delete_time": 86400,
+      "messages": [
+        { "id": 1, "text": "Let's keep this chat tidy", "ago": 3600 },
+        { "id": 2, "outgoing": true, "text": "Sure, messages go away after a day", "ago": 60 }
+      ]
+    },
+    {
+      "with": { "id": 1002, "name": "Bob Example" },
+      "messages": [
+        { "id": 1, "text": "Bob says hello", "ago": 86400 }
+      ]
+    }
+  ]
+}

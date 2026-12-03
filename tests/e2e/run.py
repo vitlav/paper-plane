@@ -1300,6 +1300,32 @@ def test_deleted_and_edited_messages_are_kept(app):
     app.assert_all_requests_supported()
 
 
+def test_auto_delete_notice_above_the_composer(app):
+    app.wait_until_logged_in()
+    app.wait_for("both chats", lambda: (r := app.chat_rows()) and len(r) == 2 and r)
+
+    app.open_chat(1001)
+    state = app.wait_for(
+        "the auto-delete notice in Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001"
+        and len(s["messages"]) == 2
+        and s.get("auto-delete-notice")
+        and s,
+    )
+    assert state["auto-delete-notice"] == [
+        "New messages are deleted automatically after 1 day"
+    ], state["auto-delete-notice"]
+    app.screenshot("auto-delete")
+
+    # Bob's chat keeps its messages, so it has no notice.
+    app.open_chat(1002)
+    state = app.wait_for(
+        "Bob's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1002" and s,
+    )
+    assert "auto-delete-notice" not in state, state["auto-delete-notice"]
+
+
 TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
@@ -1327,6 +1353,7 @@ TESTS = [
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
+    ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
 ]
 
 

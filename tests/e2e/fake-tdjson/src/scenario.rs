@@ -104,6 +104,10 @@ pub struct ChatSpec {
     /// chat id) whose messages are split into topics.
     #[serde(default)]
     pub forum: Option<ForumSpec>,
+    /// The time in seconds after which the new messages of the chat are
+    /// deleted automatically, or 0.
+    #[serde(default)]
+    pub auto_delete_time: i32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -319,7 +323,7 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
                 max_reaction_count: 11,
             },
         ),
-        message_auto_delete_time: 0,
+        message_auto_delete_time: spec.auto_delete_time,
         emoji_status: None,
         background: None,
         theme: None,
@@ -673,6 +677,7 @@ pub fn unlisted_chat(person: &Person) -> types::Chat {
         filler: 0,
         mentions: vec![],
         forum: None,
+        auto_delete_time: 0,
     };
     let mut chat = private_chat(&spec, 0);
     chat.positions = vec![];

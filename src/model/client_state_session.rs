@@ -610,6 +610,11 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            ChatMessageAutoDeleteTime(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
             ChatIsMarkedAsUnread(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)
