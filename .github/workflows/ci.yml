@@ -283,7 +283,7 @@ jobs:
             blueprint-compiler gettext gettext-tools desktop-file-utils pkg-config git xz ca-certificates \
             libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
             gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
-            libtdlib-devel libtlottie-devel \
+            libtdlib-devel libtlottie-devel libsqlite3-devel \
             xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu
       - uses: actions/checkout@v7
       - name: Allow git in the workspace
