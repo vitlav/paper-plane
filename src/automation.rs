@@ -590,10 +590,12 @@ impl Application {
             if let Some(topics) = chat.forum_topics() {
                 for topic in topics.iter::<model::ForumTopic>().flatten() {
                     out.push_str(&format!(
-                        "topic\t{}\t{}\t{}\n",
+                        "topic\t{}\t{}\t{}\t{}\t{}\n",
                         topic.id(),
                         topic.name(),
-                        topic.unread_count()
+                        topic.unread_count(),
+                        topic.unread_mention_count(),
+                        topic.icon_custom_emoji_id()
                     ));
                 }
             }
