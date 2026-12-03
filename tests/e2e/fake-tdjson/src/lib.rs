@@ -581,6 +581,17 @@ impl Engine {
                     self.ok(client_id, extra);
                 }
             }
+            "getChats" => {
+                let chat_ids = self.scenario.chats.iter().map(|chat| chat.with.id).collect();
+                self.emit(
+                    client_id,
+                    enums::Chats::Chats(types::Chats {
+                        total_count: self.scenario.chats.len() as i32,
+                        chat_ids,
+                    }),
+                    extra,
+                );
+            }
             "getChatHistory" => {
                 let chat_id = request["chat_id"].as_i64().unwrap_or_default();
                 let from = request["from_message_id"].as_i64().unwrap_or_default();
