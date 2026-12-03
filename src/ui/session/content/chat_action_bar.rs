@@ -1173,11 +1173,12 @@ impl ChatActionBar {
             has_keyboard && !(one_time && imp.used_keyboard_message_id.get() == message_id),
         );
 
-        imp.message_entry.set_placeholder_text(Some(&if placeholder.is_empty() {
-            gettext("Message")
-        } else {
-            placeholder
-        }));
+        imp.message_entry
+            .set_placeholder_text(Some(&if placeholder.is_empty() {
+                gettext("Message")
+            } else {
+                placeholder
+            }));
     }
 
     /// Follows the menu button of the bot of a private chat.
@@ -1241,9 +1242,11 @@ impl ChatActionBar {
                 futures::future::Either::Left(async move {
                     tdlib::functions::get_basic_group_full_info(id, client_id)
                         .await
-                        .map(|tdlib::enums::BasicGroupFullInfo::BasicGroupFullInfo(info)| {
-                            info.bot_commands
-                        })
+                        .map(
+                            |tdlib::enums::BasicGroupFullInfo::BasicGroupFullInfo(info)| {
+                                info.bot_commands
+                            },
+                        )
                 })
             }
             model::ChatType::Supergroup(group) if !group.is_channel() => {
@@ -1251,9 +1254,11 @@ impl ChatActionBar {
                 futures::future::Either::Right(async move {
                     tdlib::functions::get_supergroup_full_info(id, client_id)
                         .await
-                        .map(|tdlib::enums::SupergroupFullInfo::SupergroupFullInfo(info)| {
-                            info.bot_commands
-                        })
+                        .map(
+                            |tdlib::enums::SupergroupFullInfo::SupergroupFullInfo(info)| {
+                                info.bot_commands
+                            },
+                        )
                 })
             }
             _ => return,
@@ -1361,7 +1366,10 @@ impl ChatActionBar {
             return;
         };
         let private = matches!(chat.chat_type(), model::ChatType::Private(_));
-        let text = command_text(&command.command, (!private).then(|| bot.username()).as_deref());
+        let text = command_text(
+            &command.command,
+            (!private).then(|| bot.username()).as_deref(),
+        );
         utils::spawn(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -1401,10 +1409,12 @@ impl ChatActionBar {
         let Some(chat) = self.chat() else {
             return;
         };
-        let Some((bot, model::BoxedBotMenuButton(button))) =
-            self.imp().menu_bot.borrow().as_ref().and_then(|(bot, _)| {
-                bot.bot_menu_button().map(|button| (bot.clone(), button))
-            })
+        let Some((bot, model::BoxedBotMenuButton(button))) = self
+            .imp()
+            .menu_bot
+            .borrow()
+            .as_ref()
+            .and_then(|(bot, _)| bot.bot_menu_button().map(|button| (bot.clone(), button)))
         else {
             return;
         };
@@ -1431,8 +1441,9 @@ impl ChatActionBar {
         match button.r#type {
             Text => {
                 let imp = self.imp();
-                if let Some(model::BoxedReplyMarkup(tdlib::enums::ReplyMarkup::ShowKeyboard(data))) =
-                    message.reply_markup()
+                if let Some(model::BoxedReplyMarkup(tdlib::enums::ReplyMarkup::ShowKeyboard(
+                    data,
+                ))) = message.reply_markup()
                 {
                     if data.one_time {
                         imp.used_keyboard_message_id.set(message.id());
@@ -1980,11 +1991,10 @@ pub(crate) fn gtk_check() {
 
         // Choosing one sends it in place of the typed text
         bar.activate_command_suggestion(1);
-        assert!(
-            imp.message_entry
-                .formatted_text()
-                .is_none_or(|text| text.0.text.is_empty())
-        );
+        assert!(imp
+            .message_entry
+            .formatted_text()
+            .is_none_or(|text| text.0.text.is_empty()));
         assert!(suggestions(&bar).is_empty());
     });
 }
@@ -2056,6 +2066,10 @@ mod command_tests {
     fn commands_name_their_bot_in_groups() {
         assert_eq!(command_text("start", None), "/start");
         assert_eq!(command_text("start", Some("pizza_bot")), "/start@pizza_bot");
-        assert_eq!(command_text("start", Some("")), "/start", "a bot without a username");
+        assert_eq!(
+            command_text("start", Some("")),
+            "/start",
+            "a bot without a username"
+        );
     }
 }

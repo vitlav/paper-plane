@@ -113,8 +113,8 @@ async fn accept_bot(parent: &impl IsA<gtk::Widget>, bot: &model::User) -> bool {
     if dialog.choose_future(Some(parent)).await != "open" {
         return false;
     }
-    if let Err(e) = std::fs::create_dir_all(&dir)
-        .and_then(|_| std::fs::write(dir.join(ACCEPTED_FILE), b""))
+    if let Err(e) =
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(ACCEPTED_FILE), b""))
     {
         log::warn!("Could not remember the Mini Apps of bot {}: {e}", bot.id());
     }
@@ -147,14 +147,15 @@ pub(crate) async fn open(
             client_id,
         )
         .await
-        .map(|tdlib::enums::WebAppInfo::WebAppInfo(info)| {
-            (Some(info.launch_id), info.url.url)
-        }),
-        Launch::Keyboard { .. } => {
-            tdlib::functions::get_web_app_url(bot.id(), url.to_owned(), open_parameters(&theme), client_id)
-                .await
-                .map(|tdlib::enums::WebAppUrl::WebAppUrl(url)| (None, url.url))
-        }
+        .map(|tdlib::enums::WebAppInfo::WebAppInfo(info)| (Some(info.launch_id), info.url.url)),
+        Launch::Keyboard { .. } => tdlib::functions::get_web_app_url(
+            bot.id(),
+            url.to_owned(),
+            open_parameters(&theme),
+            client_id,
+        )
+        .await
+        .map(|tdlib::enums::WebAppUrl::WebAppUrl(url)| (None, url.url)),
     };
 
     show(parent.as_ref(), bot, launch, result, theme, false);
@@ -224,7 +225,16 @@ pub(crate) async fn open_main(
         return;
     }
     let Some(chat) = private_chat(bot).await else {
-        show(parent, bot, Launch::Keyboard { button_text: String::new() }, Err(not_found()), current_theme(), detached);
+        show(
+            parent,
+            bot,
+            Launch::Keyboard {
+                button_text: String::new(),
+            },
+            Err(not_found()),
+            current_theme(),
+            detached,
+        );
         return;
     };
     let client_id = bot.session_().client_().id();
@@ -257,9 +267,7 @@ pub(crate) async fn open_main(
                 client_id,
             )
             .await
-            .map(|tdlib::enums::WebAppInfo::WebAppInfo(info)| {
-                (Some(info.launch_id), info.url.url)
-            }),
+            .map(|tdlib::enums::WebAppInfo::WebAppInfo(info)| (Some(info.launch_id), info.url.url)),
             None => Err(not_found()),
         }
     };
@@ -278,21 +286,38 @@ pub(crate) async fn open_named(
         return;
     }
     let client_id = bot.session_().client_().id();
-    let found = match tdlib::functions::search_web_app(bot.id(), short_name.to_owned(), client_id)
-        .await
-    {
-        Ok(tdlib::enums::FoundWebApp::FoundWebApp(found)) => found,
-        Err(e) => {
-            show(parent, bot, Launch::Keyboard { button_text: String::new() }, Err(e), current_theme(), detached);
-            return;
-        }
-    };
+    let found =
+        match tdlib::functions::search_web_app(bot.id(), short_name.to_owned(), client_id).await {
+            Ok(tdlib::enums::FoundWebApp::FoundWebApp(found)) => found,
+            Err(e) => {
+                show(
+                    parent,
+                    bot,
+                    Launch::Keyboard {
+                        button_text: String::new(),
+                    },
+                    Err(e),
+                    current_theme(),
+                    detached,
+                );
+                return;
+            }
+        };
     let allow_write_access = found.request_write_access && {
         let name = strings::user_display_name(bot, true);
         confirm_write_access(parent, &name).await
     };
     let Some(chat) = private_chat(bot).await else {
-        show(parent, bot, Launch::Keyboard { button_text: String::new() }, Err(not_found()), current_theme(), detached);
+        show(
+            parent,
+            bot,
+            Launch::Keyboard {
+                button_text: String::new(),
+            },
+            Err(not_found()),
+            current_theme(),
+            detached,
+        );
         return;
     };
     let theme = current_theme();
@@ -320,10 +345,16 @@ fn not_found() -> tdlib::types::Error {
 /// Asks whether the bot may send messages to the user.
 async fn confirm_write_access(parent: &impl IsA<gtk::Widget>, bot_name: &str) -> bool {
     let dialog = adw::AlertDialog::builder()
-        .heading(gettext_f("Allow {bot} to Message You?", &[("bot", bot_name)]))
+        .heading(gettext_f(
+            "Allow {bot} to Message You?",
+            &[("bot", bot_name)],
+        ))
         .body(gettext("The bot will be able to send you messages."))
         .build();
-    dialog.add_responses(&[("cancel", &gettext("_Cancel")), ("accept", &gettext("_Allow"))]);
+    dialog.add_responses(&[
+        ("cancel", &gettext("_Cancel")),
+        ("accept", &gettext("_Allow")),
+    ]);
     dialog.set_default_response(Some("accept"));
     dialog.set_close_response("cancel");
     dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
@@ -386,7 +417,9 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             klass.install_action("mini-app.detach", None, |obj, _, _| obj.detach());
-            klass.install_action("mini-app.add-shortcut", None, |obj, _, _| obj.add_shortcut());
+            klass.install_action("mini-app.add-shortcut", None, |obj, _, _| {
+                obj.add_shortcut()
+            });
         }
     }
 
@@ -443,7 +476,10 @@ impl MiniApp {
             #[weak]
             obj,
             move |client| {
-                if !client.state().is_some_and(|state| state.is::<model::ClientStateSession>()) {
+                if !client
+                    .state()
+                    .is_some_and(|state| state.is::<model::ClientStateSession>())
+                {
                     obj.force_close();
                 }
             }
@@ -667,7 +703,8 @@ impl MiniApp {
         ));
 
         imp.settings_button.set_icon_name("emblem-system-symbolic");
-        imp.settings_button.set_tooltip_text(Some(&gettext("Settings")));
+        imp.settings_button
+            .set_tooltip_text(Some(&gettext("Settings")));
         imp.settings_button.set_visible(false);
         imp.settings_button.connect_clicked(clone!(
             #[weak(rename_to = obj)]
@@ -678,7 +715,10 @@ impl MiniApp {
         let menu = gio::Menu::new();
         menu.append(Some(&gettext("Open in a _Window")), Some("mini-app.detach"));
         if shortcut::link(&self.bot().username()).is_some() {
-            menu.append(Some(&gettext("_Add to Applications")), Some("mini-app.add-shortcut"));
+            menu.append(
+                Some(&gettext("_Add to Applications")),
+                Some("mini-app.add-shortcut"),
+            );
         }
         imp.menu_button.set_icon_name("view-more-symbolic");
         imp.menu_button.set_tooltip_text(Some(&gettext("Menu")));
@@ -732,10 +772,7 @@ impl MiniApp {
         let dir = self.bot().session_().mini_app_dir(self.bot().id());
         let data_dir = dir.join("data");
         let cache_dir = dir.join("cache");
-        let network_session = webkit::NetworkSession::new(
-            data_dir.to_str(),
-            cache_dir.to_str(),
-        );
+        let network_session = webkit::NetworkSession::new(data_dir.to_str(), cache_dir.to_str());
 
         let content_manager = webkit::UserContentManager::new();
         content_manager.register_script_message_handler(bridge::HANDLER_NAME, None);
@@ -806,7 +843,11 @@ impl MiniApp {
 
     /// Keeps the main frame on the origin of the Mini App, and the page from
     /// opening windows and downloading files by itself.
-    fn decide_policy(&self, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
+    fn decide_policy(
+        &self,
+        decision: &webkit::PolicyDecision,
+        kind: webkit::PolicyDecisionType,
+    ) -> bool {
         use webkit::PolicyDecisionType::*;
 
         let origin = self.imp().origin.get().unwrap();
@@ -888,7 +929,12 @@ impl MiniApp {
             .request()
             .and_then(|request| request.uri())
             .unwrap_or_default();
-        if !self.imp().allowed_downloads.borrow_mut().remove(uri.as_str()) {
+        if !self
+            .imp()
+            .allowed_downloads
+            .borrow_mut()
+            .remove(uri.as_str())
+        {
             log::info!("A Mini App tried to download a file by itself");
             download.cancel();
         }
@@ -1052,7 +1098,10 @@ impl MiniApp {
 
     /// Asks a yes/no question about the bot.
     async fn confirm(&self, heading: String, body: String, accept: &str) -> bool {
-        let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
+        let dialog = adw::AlertDialog::builder()
+            .heading(heading)
+            .body(body)
+            .build();
         dialog.add_responses(&[("cancel", &gettext("_Cancel")), ("accept", accept)]);
         dialog.set_default_response(Some("accept"));
         dialog.set_close_response("cancel");
@@ -1120,7 +1169,8 @@ impl MiniApp {
         if matches!(&*imp.host.borrow(), Some(Host::Window(_))) {
             if let Some(application) = gio::Application::default() {
                 let client_id = self.bot().session_().client_().id();
-                application.activate_action("select-chat", Some(&(client_id, chat.id()).to_variant()));
+                application
+                    .activate_action("select-chat", Some(&(client_id, chat.id()).to_variant()));
             }
         }
 
@@ -1216,7 +1266,10 @@ impl MiniApp {
                 } else {
                     "cancelled"
                 };
-                obj.send(&Reply::new("file_download_requested", json!({ "status": status })));
+                obj.send(&Reply::new(
+                    "file_download_requested",
+                    json!({ "status": status }),
+                ));
             }
         ));
     }
@@ -1242,7 +1295,10 @@ impl MiniApp {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let file_dialog = gtk::FileDialog::builder()
-            .title(gettext_f("Save File of {bot}", &[("bot", &self.bot_name())]))
+            .title(gettext_f(
+                "Save File of {bot}",
+                &[("bot", &self.bot_name())],
+            ))
             .initial_name(file_name)
             .modal(true)
             .build();
@@ -1254,7 +1310,10 @@ impl MiniApp {
             return false;
         };
 
-        self.imp().allowed_downloads.borrow_mut().insert(url.clone());
+        self.imp()
+            .allowed_downloads
+            .borrow_mut()
+            .insert(url.clone());
         let network_session = self.web_view().network_session().unwrap();
         let Some(download) = network_session.download_uri(&url) else {
             self.imp().allowed_downloads.borrow_mut().remove(&url);
@@ -1296,183 +1355,190 @@ pub(crate) fn gtk_check() {
     std::env::set_var("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1");
 
     let context = glib::MainContext::new();
-    context.with_thread_default(|| {
-        let ctx = glib::MainContext::ref_thread_default();
-        let iterate_until = |what: &str, done: &dyn Fn() -> bool| {
-            let start = Instant::now();
-            while !done() {
-                assert!(start.elapsed() < Duration::from_secs(20), "timed out: {what}");
-                ctx.iteration(false);
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
+    context
+        .with_thread_default(|| {
+            let ctx = glib::MainContext::ref_thread_default();
+            let iterate_until = |what: &str, done: &dyn Fn() -> bool| {
+                let start = Instant::now();
+                while !done() {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(20),
+                        "timed out: {what}"
+                    );
+                    ctx.iteration(false);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
 
-        let session = session();
-        add_user(&session, 137);
-        let bot = session.try_user(137).unwrap();
+            let session = session();
+            add_user(&session, 137);
+            let bot = session.try_user(137).unwrap();
 
-        // Bots that Telegram vouches for open without the warning
-        let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        assert!(!session.is_trusted_mini_app_bot(137));
-        session.handle_update(tdlib::enums::Update::TrustedMiniAppBots(
-            tdlib::types::UpdateTrustedMiniAppBots {
-                bot_user_ids: vec![137],
-            },
-        ));
-        assert!(ctx.block_on(accept_bot(&parent, &bot)));
-        assert!(session
-            .mini_app_dir(137)
-            .starts_with(data_dir.path().join("test")));
+            // Bots that Telegram vouches for open without the warning
+            let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            assert!(!session.is_trusted_mini_app_bot(137));
+            session.handle_update(tdlib::enums::Update::TrustedMiniAppBots(
+                tdlib::types::UpdateTrustedMiniAppBots {
+                    bot_user_ids: vec![137],
+                },
+            ));
+            assert!(ctx.block_on(accept_bot(&parent, &bot)));
+            assert!(session
+                .mini_app_dir(137)
+                .starts_with(data_dir.path().join("test")));
 
-        let origin = "https://mini.app.test/app";
-        let mini_app = MiniApp::new(
-            parent.upcast_ref(),
-            &bot,
-            Launch::Keyboard {
-                button_text: "Open".to_owned(),
-            },
-            None,
-            origin,
-            current_theme(),
-        );
-        let imp = mini_app.imp();
-        assert_eq!(imp.title.title(), strings::user_display_name(&bot, true));
-        assert!(!imp.back_button.is_visible());
-        assert!(!imp.settings_button.is_visible());
-        assert!(!imp.main_button_revealer.reveals_child());
+            let origin = "https://mini.app.test/app";
+            let mini_app = MiniApp::new(
+                parent.upcast_ref(),
+                &bot,
+                Launch::Keyboard {
+                    button_text: "Open".to_owned(),
+                },
+                None,
+                origin,
+                current_theme(),
+            );
+            let imp = mini_app.imp();
+            assert_eq!(imp.title.title(), strings::user_display_name(&bot, true));
+            assert!(!imp.back_button.is_visible());
+            assert!(!imp.settings_button.is_visible());
+            assert!(!imp.main_button_revealer.reveals_child());
 
-        // Every bot has a persistent WebKit session of its own
-        let manager = mini_app
-            .web_view()
-            .network_session()
-            .unwrap()
-            .website_data_manager()
+            // Every bot has a persistent WebKit session of its own
+            let manager = mini_app
+                .web_view()
+                .network_session()
+                .unwrap()
+                .website_data_manager()
+                .unwrap();
+            assert!(!manager.is_ephemeral());
+            assert_eq!(
+                manager.base_data_directory().map(std::path::PathBuf::from),
+                Some(session.mini_app_dir(137).join("data"))
+            );
+
+            // Events of the bridge
+            mini_app.handle_event(Event::SetupBackButton { is_visible: true });
+            assert!(imp.back_button.is_visible());
+            mini_app.handle_event(Event::SetupClosingBehavior {
+                need_confirmation: true,
+            });
+            assert!(imp.need_confirmation.get());
+            mini_app.handle_event(Event::SetupClosingBehavior {
+                need_confirmation: false,
+            });
+            assert!(!imp.need_confirmation.get());
+
+            // An event without the token of the main frame changes nothing, even
+            // from the right origin
+            let forged = serde_json::to_string(&(
+                "guess",
+                "web_app_setup_settings_button",
+                r#"{"is_visible":true}"#,
+            ))
             .unwrap();
-        assert!(!manager.is_ephemeral());
-        assert_eq!(
-            manager.base_data_directory().map(std::path::PathBuf::from),
-            Some(session.mini_app_dir(137).join("data"))
-        );
+            mini_app.handle_message(&forged);
+            assert!(!imp.settings_button.is_visible());
 
-        // Events of the bridge
-        mini_app.handle_event(Event::SetupBackButton { is_visible: true });
-        assert!(imp.back_button.is_visible());
-        mini_app.handle_event(Event::SetupClosingBehavior {
-            need_confirmation: true,
-        });
-        assert!(imp.need_confirmation.get());
-        mini_app.handle_event(Event::SetupClosingBehavior {
-            need_confirmation: false,
-        });
-        assert!(!imp.need_confirmation.get());
-
-        // An event without the token of the main frame changes nothing, even
-        // from the right origin
-        let forged = serde_json::to_string(&(
-            "guess",
-            "web_app_setup_settings_button",
-            r#"{"is_visible":true}"#,
-        ))
-        .unwrap();
-        mini_app.handle_message(&forged);
-        assert!(!imp.settings_button.is_visible());
-
-        // The page reaches the application through the injected proxy
-        let window = gtk::Window::new();
-        window.set_child(Some(&parent));
-        window.present();
-        mini_app.present_in_dialog(parent.upcast_ref());
-        assert!(mini_app.can_detach());
-        mini_app.web_view().load_html(
-            r#"<!doctype html><script>
+            // The page reaches the application through the injected proxy
+            let window = gtk::Window::new();
+            window.set_child(Some(&parent));
+            window.present();
+            mini_app.present_in_dialog(parent.upcast_ref());
+            assert!(mini_app.can_detach());
+            mini_app.web_view().load_html(
+                r#"<!doctype html><script>
                 window.TelegramWebviewProxy.postEvent("web_app_setup_main_button",
                     JSON.stringify({ is_visible: true, is_active: true, text: "Pay 137" }));
                 window.TelegramWebviewProxy.postEvent("web_app_setup_settings_button",
                     JSON.stringify({ is_visible: true }));
             </script>"#,
-            Some(origin),
-        );
-        iterate_until("the main button of the page", &|| {
-            imp.main_button_revealer.reveals_child()
-        });
-        assert_eq!(imp.main_button.label().as_deref(), Some("Pay 137"));
-        assert!(imp.main_button.is_sensitive());
-        iterate_until("the settings button of the page", &|| {
-            imp.settings_button.is_visible()
-        });
-
-        let run = |script: &str| {
-            let value = std::rc::Rc::new(Cell::new(None));
-            mini_app.web_view().evaluate_javascript(
-                script,
-                None,
-                None,
-                gio::Cancellable::NONE,
-                clone!(
-                    #[strong]
-                    value,
-                    move |result| value.set(Some(result.map(|v| v.to_str().to_string()).ok()))
-                ),
+                Some(origin),
             );
-            iterate_until(script, &|| {
-                let result = value.take();
-                let done = result.is_some();
-                value.set(result);
-                done
+            iterate_until("the main button of the page", &|| {
+                imp.main_button_revealer.reveals_child()
             });
-            value.take().unwrap()
-        };
+            assert_eq!(imp.main_button.label().as_deref(), Some("Pay 137"));
+            assert!(imp.main_button.is_sensitive());
+            iterate_until("the settings button of the page", &|| {
+                imp.settings_button.is_visible()
+            });
 
-        // The proxy cannot be replaced by the page
-        assert_eq!(
+            let run = |script: &str| {
+                let value = std::rc::Rc::new(Cell::new(None));
+                mini_app.web_view().evaluate_javascript(
+                    script,
+                    None,
+                    None,
+                    gio::Cancellable::NONE,
+                    clone!(
+                        #[strong]
+                        value,
+                        move |result| value.set(Some(result.map(|v| v.to_str().to_string()).ok()))
+                    ),
+                );
+                iterate_until(script, &|| {
+                    let result = value.take();
+                    let done = result.is_some();
+                    value.set(result);
+                    done
+                });
+                value.take().unwrap()
+            };
+
+            // The proxy cannot be replaced by the page
+            assert_eq!(
             run("window.TelegramWebviewProxy = null; typeof window.TelegramWebviewProxy.postEvent")
                 .as_deref(),
             Some("function")
         );
 
-        // Detached, the Mini App goes on in a window of its own, with the
-        // same page
-        run("window.kept = 137; 0");
-        mini_app.handle_event(Event::SetupClosingBehavior {
-            need_confirmation: true,
-        });
-        mini_app
-            .activate_action("mini-app.detach", None)
-            .expect("the menu detaches the Mini App");
-        let Some(Host::Window(mini_app_window)) = imp.host.borrow().clone() else {
-            panic!("the Mini App is not in a window");
-        };
-        assert!(!imp.shut_down.get());
-        assert!(!mini_app.can_detach());
-        assert_eq!(mini_app_window.title().as_deref(), Some(imp.title.title().as_str()));
-        assert_eq!(
-            mini_app.root().as_ref(),
-            Some(mini_app_window.upcast_ref::<gtk::Root>())
-        );
-        iterate_until("the Mini App in its window", &|| mini_app.is_mapped());
-        assert_eq!(run("String(window.kept)").as_deref(), Some("137"));
-        mini_app.web_view().evaluate_javascript(
-            r#"window.TelegramWebviewProxy.postEvent("web_app_setup_main_button",
+            // Detached, the Mini App goes on in a window of its own, with the
+            // same page
+            run("window.kept = 137; 0");
+            mini_app.handle_event(Event::SetupClosingBehavior {
+                need_confirmation: true,
+            });
+            mini_app
+                .activate_action("mini-app.detach", None)
+                .expect("the menu detaches the Mini App");
+            let Some(Host::Window(mini_app_window)) = imp.host.borrow().clone() else {
+                panic!("the Mini App is not in a window");
+            };
+            assert!(!imp.shut_down.get());
+            assert!(!mini_app.can_detach());
+            assert_eq!(
+                mini_app_window.title().as_deref(),
+                Some(imp.title.title().as_str())
+            );
+            assert_eq!(
+                mini_app.root().as_ref(),
+                Some(mini_app_window.upcast_ref::<gtk::Root>())
+            );
+            iterate_until("the Mini App in its window", &|| mini_app.is_mapped());
+            assert_eq!(run("String(window.kept)").as_deref(), Some("137"));
+            mini_app.web_view().evaluate_javascript(
+                r#"window.TelegramWebviewProxy.postEvent("web_app_setup_main_button",
                 JSON.stringify({ is_visible: true, is_active: true, text: "Pay 137 again" }));"#,
-            None,
-            None,
-            gio::Cancellable::NONE,
-            |_| {},
-        );
-        iterate_until("the bridge in the window", &|| {
-            imp.main_button.label().as_deref() == Some("Pay 137 again")
-        });
+                None,
+                None,
+                gio::Cancellable::NONE,
+                |_| {},
+            );
+            iterate_until("the bridge in the window", &|| {
+                imp.main_button.label().as_deref() == Some("Pay 137 again")
+            });
 
-        // The window asks before closing a page that wants it
-        mini_app_window.close();
-        assert!(mini_app_window.is_visible());
-        assert!(!imp.shut_down.get());
+            // The window asks before closing a page that wants it
+            mini_app_window.close();
+            assert!(mini_app_window.is_visible());
+            assert!(!imp.shut_down.get());
 
-        mini_app.handle_event(Event::Close);
-        iterate_until("the end of the Mini App", &|| imp.shut_down.get());
-        window.destroy();
-    })
-    .expect("a new main context can be acquired");
+            mini_app.handle_event(Event::Close);
+            iterate_until("the end of the Mini App", &|| imp.shut_down.get());
+            window.destroy();
+        })
+        .expect("a new main context can be acquired");
     // Not `isolated`, which frees its context: WebKit keeps the web process
     // of a destroyed view in its process cache, bound to the context it was
     // started on, and shuts it down when the default web context is

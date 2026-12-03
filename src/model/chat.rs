@@ -650,7 +650,8 @@ impl Chat {
         }
 
         self.imp().own_deletions.borrow_mut().extend(&ids);
-        let result = tdlib::functions::delete_messages(self.id(), ids.clone(), revoke, client_id).await;
+        let result =
+            tdlib::functions::delete_messages(self.id(), ids.clone(), revoke, client_id).await;
         if result.is_err() {
             let mut own_deletions = self.imp().own_deletions.borrow_mut();
             for id in &ids {
@@ -792,9 +793,9 @@ impl Chat {
         // the cache doesn't grow unboundedly.
         messages.retain(|_, message| message.upgrade().is_some());
 
-        let archive = self.archive().filter(|_| {
-            model::message_archive_is_archivable(&td_message, false)
-        });
+        let archive = self
+            .archive()
+            .filter(|_| model::message_archive_is_archivable(&td_message, false));
         if let Some(archive) = &archive {
             archive.save_message(td_message.clone());
         }
@@ -955,8 +956,7 @@ impl Chat {
 
         let oldest = messages.iter().map(|m| m.id()).min();
         let newest = messages.iter().map(|m| m.id()).max();
-        let reaches_newest = newest.is_some()
-            && newest == self.last_message().map(|m| m.id());
+        let reaches_newest = newest.is_some() && newest == self.last_message().map(|m| m.id());
 
         let upper = if reaches_newest || (offset >= 0 && from_id == 0) {
             MessageId::MAX
@@ -1005,7 +1005,10 @@ impl Chat {
 
         let weak_message = glib::WeakRef::new();
         weak_message.set(Some(&message));
-        self.imp().messages.borrow_mut().insert(message_id, weak_message);
+        self.imp()
+            .messages
+            .borrow_mut()
+            .insert(message_id, weak_message);
 
         message
     }
@@ -1293,7 +1296,10 @@ mod tests {
             }
 
             delete_messages(&session, ME, &[1]);
-            assert!(deleted.borrow().is_empty(), "an archived message was removed");
+            assert!(
+                deleted.borrow().is_empty(),
+                "an archived message was removed"
+            );
             let first = chat.message(1).expect("the deleted message stays");
             assert!(first.is_deleted());
 
@@ -1305,7 +1311,9 @@ mod tests {
 
             // Removing an already deleted message only touches the archive.
             let context = glib::MainContext::ref_thread_default();
-            context.block_on(chat.delete_messages(vec![1], true)).unwrap();
+            context
+                .block_on(chat.delete_messages(vec![1], true))
+                .unwrap();
             assert_eq!(*deleted.borrow(), [2, 1]);
             assert!(context.block_on(first.versions()).is_empty());
         });
@@ -1361,10 +1369,12 @@ mod tests {
 
             let message = chat.message(1).unwrap();
             assert!(message.is_edited());
-            let versions =
-                glib::MainContext::ref_thread_default().block_on(message.versions());
+            let versions = glib::MainContext::ref_thread_default().block_on(message.versions());
             assert_eq!(
-                versions.iter().map(|v| content_text(&v.content)).collect::<Vec<_>>(),
+                versions
+                    .iter()
+                    .map(|v| content_text(&v.content))
+                    .collect::<Vec<_>>(),
                 ["first", "second"]
             );
             assert_eq!(versions[1].since, i64::from(DAY + 60));
@@ -1389,9 +1399,11 @@ mod tests {
 
             let context = glib::MainContext::ref_thread_default();
             let page = |ids: &[MessageId], from_id, offset| -> Vec<(MessageId, bool)> {
-                let messages = ids.iter().map(|id| chat.message(*id).unwrap_or_else(|| {
-                    model::Message::new(&chat, message(ME, *id, DAY, 0, text("tdlib")))
-                }));
+                let messages = ids.iter().map(|id| {
+                    chat.message(*id).unwrap_or_else(|| {
+                        model::Message::new(&chat, message(ME, *id, DAY, 0, text("tdlib")))
+                    })
+                });
                 context
                     .block_on(chat.with_deleted_messages(messages.collect(), from_id, offset))
                     .iter()

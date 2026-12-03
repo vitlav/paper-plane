@@ -137,17 +137,39 @@ pub(crate) enum Event {
     RequestTheme,
     RequestViewport,
     SetupMainButton(MainButton),
-    SetupBackButton { is_visible: bool },
-    SetupSettingsButton { is_visible: bool },
-    SetupClosingBehavior { need_confirmation: bool },
-    OpenLink { url: String },
-    OpenTgLink { path_full: String },
+    SetupBackButton {
+        is_visible: bool,
+    },
+    SetupSettingsButton {
+        is_visible: bool,
+    },
+    SetupClosingBehavior {
+        need_confirmation: bool,
+    },
+    OpenLink {
+        url: String,
+    },
+    OpenTgLink {
+        path_full: String,
+    },
     OpenPopup(Popup),
-    DataSend { data: String },
-    SwitchInlineQuery { query: String, chat_types: Vec<String> },
+    DataSend {
+        data: String,
+    },
+    SwitchInlineQuery {
+        query: String,
+        chat_types: Vec<String>,
+    },
     RequestWriteAccess,
-    InvokeCustomMethod { req_id: String, method: String, params: String },
-    RequestFileDownload { url: String, file_name: String },
+    InvokeCustomMethod {
+        req_id: String,
+        method: String,
+        params: String,
+    },
+    RequestFileDownload {
+        url: String,
+        file_name: String,
+    },
     /// A feature that is left out: the page gets this answer at once.
     Refused(Reply),
     /// A known event that changes nothing here (haptics, colors, gestures).
@@ -213,8 +235,10 @@ struct ReqId {
 
 fn is_http_url(url: &str) -> bool {
     glib::Uri::parse(url, glib::UriFlags::NONE)
-        .map(|uri| matches!(uri.scheme().as_str(), "http" | "https")
-                && uri.host().is_some_and(|host| !host.is_empty()))
+        .map(|uri| {
+            matches!(uri.scheme().as_str(), "http" | "https")
+                && uri.host().is_some_and(|host| !host.is_empty())
+        })
         .unwrap_or(false)
 }
 
@@ -260,7 +284,10 @@ fn popup(event_type: &str, raw: &Option<String>) -> Result<Popup, Error> {
                 "destructive" => PopupButtonKind::Destructive,
                 _ => return Err(invalid()),
             };
-            let needs_text = matches!(kind, PopupButtonKind::Default | PopupButtonKind::Destructive);
+            let needs_text = matches!(
+                kind,
+                PopupButtonKind::Default | PopupButtonKind::Destructive
+            );
             if button.id.chars().count() > 64
                 || (needs_text && (button.text.is_empty() || button.text.chars().count() > 64))
             {
@@ -641,7 +668,10 @@ mod tests {
 
     #[test]
     fn events_need_the_token() {
-        assert_eq!(parse(&event("web_app_ready", None), "t0k"), Ok(Event::Ready));
+        assert_eq!(
+            parse(&event("web_app_ready", None), "t0k"),
+            Ok(Event::Ready)
+        );
         assert_eq!(
             parse(&event("web_app_ready", None), "other"),
             Err(Error::WrongToken)
@@ -674,7 +704,10 @@ mod tests {
         assert_eq!(reply.data["status"], "cancelled");
 
         let Ok(Event::Refused(reply)) = parse(
-            &event("web_app_read_text_from_clipboard", Some(r#"{"req_id":"7"}"#)),
+            &event(
+                "web_app_read_text_from_clipboard",
+                Some(r#"{"req_id":"7"}"#),
+            ),
             "t0k",
         ) else {
             panic!()
@@ -682,7 +715,10 @@ mod tests {
         assert_eq!(reply.data, json!({ "req_id": "7" }), "no text: refused");
 
         assert!(matches!(
-            parse(&event("web_app_open_invoice", Some(r#"{"slug":"s"}"#)), "t0k"),
+            parse(
+                &event("web_app_open_invoice", Some(r#"{"slug":"s"}"#)),
+                "t0k"
+            ),
             Ok(Event::Refused(_))
         ));
         assert!(matches!(
@@ -694,12 +730,20 @@ mod tests {
     #[test]
     fn links_must_be_web_links() {
         assert_eq!(
-            parse(&event("web_app_open_link", Some(r#"{"url":"https://a.org/x"}"#)), "t0k"),
+            parse(
+                &event("web_app_open_link", Some(r#"{"url":"https://a.org/x"}"#)),
+                "t0k"
+            ),
             Ok(Event::OpenLink {
                 url: "https://a.org/x".into()
             })
         );
-        for url in ["file:///etc/passwd", "javascript:alert(1)", "tg://resolve", "https://"] {
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "tg://resolve",
+            "https://",
+        ] {
             let data = serde_json::to_string(&json!({ "url": url })).unwrap();
             assert!(
                 parse(&event("web_app_open_link", Some(&data)), "t0k").is_err(),
@@ -707,7 +751,10 @@ mod tests {
             );
         }
         assert!(parse(
-            &event("web_app_open_tg_link", Some(r#"{"path_full":"//evil.org"}"#)),
+            &event(
+                "web_app_open_tg_link",
+                Some(r#"{"path_full":"//evil.org"}"#)
+            ),
             "t0k"
         )
         .is_err());
@@ -724,7 +771,8 @@ mod tests {
     #[test]
     fn popups_are_checked() {
         let ok = r#"{"title":"T","message":"M","buttons":[{"id":"a","type":"ok"},{"id":"b","type":"destructive","text":"Delete"}]}"#;
-        let Ok(Event::OpenPopup(popup)) = parse(&event("web_app_open_popup", Some(ok)), "t0k") else {
+        let Ok(Event::OpenPopup(popup)) = parse(&event("web_app_open_popup", Some(ok)), "t0k")
+        else {
             panic!()
         };
         assert_eq!(popup.buttons.len(), 2);
@@ -749,7 +797,10 @@ mod tests {
         let data = serde_json::to_string(&json!({ "data": "x".repeat(MAX_DATA_LEN + 1) })).unwrap();
         assert!(parse(&event("web_app_data_send", Some(&data)), "t0k").is_err());
         assert_eq!(
-            parse(&event("web_app_data_send", Some(r#"{"data":"137"}"#)), "t0k"),
+            parse(
+                &event("web_app_data_send", Some(r#"{"data":"137"}"#)),
+                "t0k"
+            ),
             Ok(Event::DataSend { data: "137".into() })
         );
     }
