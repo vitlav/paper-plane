@@ -19,7 +19,8 @@ releases.
 
 ## Style
 
-- **Rust**: `cargo +nightly fmt --all` (the configuration is `.rustfmt.toml`)
+- **Rust**: `cargo +nightly fmt --all` (the configuration is `.rustfmt.toml`;
+  `nix develop` provides a nightly rustfmt and accepts `+nightly`)
   and no `clippy` warnings: the Meson test `clippy` runs it with `-D warnings`.
   The CI job `Rustfmt` checks the format. Follow the style of the code around
   you, and do not `unwrap()` what TDLib or the user can make fail: a panic in
