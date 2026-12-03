@@ -167,39 +167,40 @@ impl ClientStateSession {
     /// tests) it is disabled and only lives in memory.
     pub(crate) fn message_archive(&self) -> model::MessageArchive {
         let imp = self.imp();
-        imp.message_archive.get_or_init(|| {
-            let settings = gtk::gio::SettingsSchemaSource::default()
-                .and_then(|source| source.lookup(crate::config::APP_ID, true))
-                .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
+        imp.message_archive
+            .get_or_init(|| {
+                let settings = gtk::gio::SettingsSchemaSource::default()
+                    .and_then(|source| source.lookup(crate::config::APP_ID, true))
+                    .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
 
-            let archive = match &settings {
-                Some(_) if !cfg!(test) => model::MessageArchive::open(
-                    utils::data_dir()
-                        .join(self.client_().database_info().0.directory_base_name)
-                        .join("message-archive.sqlite"),
-                ),
-                _ => model::MessageArchive::in_memory(),
-            };
-
-            if let Some(settings) = settings {
-                archive.set_enabled(settings.boolean("keep-deleted-messages"));
-                archive.prune(settings.uint("message-archive-retention-days"));
-                settings.connect_changed(
-                    Some("keep-deleted-messages"),
-                    clone!(
-                        #[weak(rename_to = obj)]
-                        self,
-                        move |settings, key| {
-                            obj.message_archive().set_enabled(settings.boolean(key));
-                        }
+                let archive = match &settings {
+                    Some(_) if !cfg!(test) => model::MessageArchive::open(
+                        utils::data_dir()
+                            .join(self.client_().database_info().0.directory_base_name)
+                            .join("message-archive.sqlite"),
                     ),
-                );
-                let _ = imp.archive_settings.set(settings);
-            }
+                    _ => model::MessageArchive::in_memory(),
+                };
 
-            archive
-        })
-        .clone()
+                if let Some(settings) = settings {
+                    archive.set_enabled(settings.boolean("keep-deleted-messages"));
+                    archive.prune(settings.uint("message-archive-retention-days"));
+                    settings.connect_changed(
+                        Some("keep-deleted-messages"),
+                        clone!(
+                            #[weak(rename_to = obj)]
+                            self,
+                            move |settings, key| {
+                                obj.message_archive().set_enabled(settings.boolean(key));
+                            }
+                        ),
+                    );
+                    let _ = imp.archive_settings.set(settings);
+                }
+
+                archive
+            })
+            .clone()
     }
 
     /// Whether Telegram vouches for the Mini Apps of the bot.

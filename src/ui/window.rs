@@ -208,8 +208,7 @@ impl Window {
                         }
                     },
                     move |id| {
-                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application())
-                        {
+                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application()) {
                             app.withdraw_notification(id);
                         }
                     },
@@ -564,7 +563,10 @@ pub(crate) fn gtk_check() {
 
         // Long posts are cut to their first paragraph.
         assert_eq!(notification_excerpt("hi"), "hi");
-        assert_eq!(notification_excerpt("\n first \n\n second\nthird"), "first…");
+        assert_eq!(
+            notification_excerpt("\n first \n\n second\nthird"),
+            "first…"
+        );
         let long = "word ".repeat(137);
         let excerpt = notification_excerpt(&long);
         assert!(excerpt.ends_with("word…"), "{excerpt}");
@@ -649,7 +651,10 @@ pub(crate) fn gtk_check() {
         );
         assert_eq!(*withdrawn.borrow(), ["137"]);
         wait_sent(3);
-        assert_eq!(*sent.borrow(), [alice_id.clone(), alice_id.clone(), bob_id.clone()]);
+        assert_eq!(
+            *sent.borrow(),
+            [alice_id.clone(), alice_id.clone(), bob_id.clone()]
+        );
 
         // Only the newest of the notifications waiting for an avatar is sent.
         handle_notification_group(
@@ -679,7 +684,10 @@ pub(crate) fn gtk_check() {
         handle_notification_group(group(&alice, 1, vec![], vec![2]), &session, &notifier);
         assert_eq!(*withdrawn.borrow(), ["137", bob_id.as_str(), "2"]);
         handle_notification_group(group(&alice, 0, vec![], vec![3]), &session, &notifier);
-        assert_eq!(*withdrawn.borrow(), ["137", bob_id.as_str(), "2", "3", alice_id.as_str()]);
+        assert_eq!(
+            *withdrawn.borrow(),
+            ["137", bob_id.as_str(), "2", "3", alice_id.as_str()]
+        );
         assert_eq!(sent.borrow().len(), 4);
     });
 }
