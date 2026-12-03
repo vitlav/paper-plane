@@ -1,0 +1,56 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $PaplProxyRow : Adw.ActionRow {
+  [prefix]
+  Image kind_image {
+    valign: center;
+  }
+
+  [suffix]
+  Image selected_check {
+    icon-name: "object-select-symbolic";
+    valign: center;
+    visible: false;
+
+    styles ["success"]
+  }
+
+  [suffix]
+  Box status_box {
+    spacing: 6;
+    valign: center;
+
+    Image status_checking {
+      icon-name: "process-working-symbolic";
+      visible: false;
+    }
+
+    Label status_label {
+      visible: false;
+
+      styles ["caption"]
+    }
+
+    Button edit_button {
+      icon-name: "document-edit-symbolic";
+      tooltip-text: _("Edit");
+
+      styles ["flat"]
+    }
+
+    Button check_button {
+      icon-name: "view-refresh-symbolic";
+      tooltip-text: _("Check");
+
+      styles ["flat"]
+    }
+
+    Button remove_button {
+      icon-name: "user-trash-symbolic";
+      tooltip-text: _("Remove");
+
+      styles ["flat"]
+    }
+  }
+}

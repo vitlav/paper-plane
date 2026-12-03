@@ -21,6 +21,11 @@
       <summary>Last used session</summary>
       <description>The directory name of the last used session</description>
     </key>
+    <key name="proxy-auto-switch-deadline" type="i">
+      <default>10</default>
+      <summary>Automatic proxy switch deadline</summary>
+      <description>Seconds without a connection after which the next proxy from the list is tried. 0 disables automatic switching.</description>
+    </key>
     <key name="run-in-background" type="b">
       <default>true</default>
       <summary>Run in Background</summary>

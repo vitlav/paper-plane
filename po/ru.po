@@ -32,8 +32,7 @@ msgstr "Общайтесь в Telegram с помощью современног�
 
 #: data/app.drey.PaperPlane.desktop.in.in:9
 msgid "Gnome;GTK;telegram;tg;chat;im;messaging;messenger;"
-msgstr ""
-"Gnome;GTK;telegram;tg;chat;im;messaging;messenger;чат;общение;мессенджер;"
+msgstr "Gnome;GTK;telegram;tg;chat;im;messaging;messenger;чат;общение;мессенджер;"
 
 #: data/app.drey.PaperPlane.gschema.xml.in:6
 #: data/app.drey.PaperPlane.gschema.xml.in:7
@@ -146,7 +145,8 @@ msgstr ""
 msgid ""
 "Blueprint compiler has been updated to version 0.8.1, thanks to "
 "@alissonlauffer."
-msgstr "Компилятор Blueprint обновлен до версии 0.8.1, спасибо @alissonlauffer."
+msgstr ""
+"Компилятор Blueprint обновлен до версии 0.8.1, спасибо @alissonlauffer."
 
 #: data/app.drey.PaperPlane.metainfo.xml.in.in:60
 msgid ""
@@ -185,8 +185,8 @@ msgid ""
 "Portuguese and Polish translation have been updated, thanks to "
 "@jvlianodorneles and @karl0d."
 msgstr ""
-"Обновлены переводы на португальский и польский языки, спасибо @"
-"jvlianodorneles и @karl0d."
+"Обновлены переводы на португальский и польский языки, спасибо "
+"@jvlianodorneles и @karl0d."
 
 #: data/app.drey.PaperPlane.metainfo.xml.in.in:71
 msgid ""
@@ -210,11 +210,12 @@ msgstr "Спонсоры"
 
 #: src/application.rs:191
 msgid ""
-"<span size=\"small\">Map data by                 <a href=\"https://www."
-"openstreetmap.org\">OpenStreetMap</a>                 and contributors</span>"
+"<span size=\"small\">Map data by                 <a href=\"https://"
+"www.openstreetmap.org\">OpenStreetMap</a>                 and contributors</"
+"span>"
 msgstr ""
-"<span size=\"small\">Картографические данные <a href=\"https://www."
-"openstreetmap.org\">OpenStreetMap</a> и авторы</span>"
+"<span size=\"small\">Картографические данные <a href=\"https://"
+"www.openstreetmap.org\">OpenStreetMap</a> и авторы</span>"
 
 #: src/application.rs:197
 msgid ""
@@ -225,8 +226,8 @@ msgid ""
 msgstr ""
 "OpenStreetMap® - это открытые данные, лицензированные в соответствии с <a "
 "href=\"https://opendatacommons.org/licenses/odbl\">лицензией открытых баз "
-"данных Open Data Commons </a> (ODbL) организацией <a href=\"https"
-"://osmfoundation.org\">aOpenStreetMap Foundation</a> (OSMF)."
+"данных Open Data Commons </a> (ODbL) организацией <a href=\"https://"
+"osmfoundation.org\">aOpenStreetMap Foundation</a> (OSMF)."
 
 #: src/expressions.rs:20 src/ui/session/sidebar/search/item_row.rs:97
 #: src/ui/session/sidebar/search/mod.rs:182
@@ -1400,124 +1401,191 @@ msgstr "_Тестовый Сервер"
 msgid "New Session"
 msgstr "Новый сеанс"
 
-#~ msgid "A Telegram client optimized for the GNOME desktop"
-#~ msgstr "Клиент Telegram, оптимизированный для рабочего стола GNOME"
+msgid "Add Proxy"
+msgstr "Добавить прокси"
 
-#~ msgid "Gnome;GTK;"
-#~ msgstr "Gnome;GTK;"
+msgid "Edit Proxy"
+msgstr "Изменить прокси"
 
-#~ msgid ""
-#~ "A list of most recently used sessions, sorted by their database directory "
-#~ "names"
-#~ msgstr ""
-#~ "Упорядоченный список недавно использованных сеансов по имени их каталога "
-#~ "базы данных"
+msgid "Checking…"
+msgstr "Проверка…"
 
-#~ msgid "_Add Account"
-#~ msgstr "_Добавить Аккаунт"
+#, rust-format
+msgid "Available ({ping} ms)"
+msgstr "Доступен ({ping} мс)"
 
-#~ msgid "_Previous"
-#~ msgstr "_Назад"
+msgid "Unavailable"
+msgstr "Недоступен"
 
-#~ msgid "The code cannot be sent anymore."
-#~ msgstr "Код больше не может быть отправлен."
+msgid "Could not save the proxy"
+msgstr "Не удалось сохранить прокси"
 
-#~ msgid "Use Recovery Code"
-#~ msgstr "Используйте код восстановления"
+msgid "Off"
+msgstr "Выключено"
 
-#~ msgid "_Send recovery code"
-#~ msgstr "_Отправить код восстановления"
+msgid "5 seconds"
+msgstr "5 секунд"
 
-#~ msgid "Account Deletion"
-#~ msgstr "Удаление Аккаунта"
+msgid "10 seconds"
+msgstr "10 секунд"
 
-#~ msgctxt "shortcut window"
-#~ msgid "General"
-#~ msgstr "Общее"
+msgid "15 seconds"
+msgstr "15 секунд"
 
-#~ msgctxt "shortcut window"
-#~ msgid "Show Shortcuts"
-#~ msgstr "Комбинации клавиш"
+msgid "30 seconds"
+msgstr "30 секунд"
 
-#~ msgctxt "shortcut window"
-#~ msgid "Quit"
-#~ msgstr "Выйти из приложения"
+msgid "60 seconds"
+msgstr "60 секунд"
 
-#~ msgctxt "shortcut window"
-#~ msgid "Chat List"
-#~ msgstr "Список чатов"
+msgid "Add a proxy first"
+msgstr "Сначала добавьте прокси"
 
-#~ msgctxt "shortcut window"
-#~ msgid "Search Chats"
-#~ msgstr "Поиск чатов"
+msgid "Automatic proxy switch deadline"
+msgstr "Срок автоматического переключения прокси"
 
-#~ msgctxt "shortcut window"
-#~ msgid "Chat History"
-#~ msgstr "История чата"
+msgid ""
+"Seconds without a connection after which the next proxy from the list is "
+"tried. 0 disables automatic switching."
+msgstr ""
+"Секунды без соединения, по истечении которых пробуется следующий прокси из "
+"списка. 0 отключает автоматическое переключение."
 
-#~ msgctxt "shortcut window"
-#~ msgid "Send Photo from Clipboard"
-#~ msgstr "Отправить фото из буфера обмена"
+msgid "Run in Background"
+msgstr ""
 
-#~ msgid ""
-#~ "One way to continue using your account is to delete and then recreate it"
-#~ msgstr ""
-#~ "Один из способов продолжить использование учетной записи - удалить её и "
-#~ "создать заново"
+msgid ""
+"Whether to keep running after closing the window to continue receiving "
+"notifications"
+msgstr ""
 
-#~ msgid ""
-#~ "Since you have not provided a recovery e-mail address, the only way to "
-#~ "continue using your account is to delete and then recreate it"
-#~ msgstr ""
-#~ "Поскольку вы не указали адрес электронной почты для восстановления, "
-#~ "единственный способ продолжить использование вашей учетной записи - "
-#~ "удалить ее и создать заново"
+msgid "Auto-Download Media"
+msgstr ""
 
-#~ msgid ""
-#~ "Please note, you will lose all your chats and messages, along with any "
-#~ "media and files you shared!"
-#~ msgstr ""
-#~ "Обратите внимание, что вы потеряете все свои чаты и сообщения, а также "
-#~ "все медиа и файлы, которыми вы делились!"
+msgid ""
+"Whether to download media automatically. When this is true, the per-content "
+"settings below are used to decide which media is downloaded."
+msgstr ""
 
-#~ msgid "_Open"
-#~ msgstr "_Открыть"
+msgid "Auto-Download Photos"
+msgstr ""
 
-#~ msgid "_Ok"
-#~ msgstr "_Ок"
+msgid "Whether to download photos automatically."
+msgstr ""
 
-#~ msgid "Deleted"
-#~ msgstr "Удалено"
+msgid "Auto-Download Videos"
+msgstr ""
 
-#~ msgid "Welcome to Paper Plane"
-#~ msgstr "Добро пожаловать в Paper Plane"
+msgid "Whether to download videos automatically."
+msgstr ""
 
-#~ msgid "Appearance"
-#~ msgstr "Внешний вид"
+msgid "Maximum Video Size"
+msgstr ""
 
-#~ msgid "_Go Back"
-#~ msgstr "_Назад"
+msgid ""
+"The maximum size (in bytes) of a video that should be downloaded "
+"automatically. Videos larger than this will be shown as a preview with a "
+"download button."
+msgstr ""
 
-#~ msgid ", "
-#~ msgstr ", "
+msgid "Auto-Download Files"
+msgstr ""
 
-#~ msgid "Document"
-#~ msgstr "Документ"
+msgid "Whether to download files automatically."
+msgstr ""
 
-#~ msgid "Use Telegram's test data center"
-#~ msgstr "Используйте тестовый дата-центр Telegram"
+msgid "Maximum File Size"
+msgstr ""
 
-#~ msgid "Advanced"
-#~ msgstr "Дополнительно"
+msgid ""
+"The maximum size (in bytes) of a file that should be downloaded "
+"automatically. Files larger than this will be shown as a preview with a "
+"download button."
+msgstr ""
 
-#~ msgid "Use Test Data Center"
-#~ msgstr "Использовать тестовый центр данных"
+msgid "Keep Deleted Messages and Edits"
+msgstr ""
 
-#~ msgid "This requires a restart to apply"
-#~ msgstr "Для применения требуется перезапуск"
+msgid ""
+"Whether to keep a copy of the messages that are received, so that deleted "
+"messages and the previous versions of edited messages can be shown. Messages "
+"of secret chats and disappearing messages are never kept."
+msgstr ""
 
-#~ msgid "Encryption Key"
-#~ msgstr "Ключ шифрования"
+msgid "Keep Messages For"
+msgstr ""
 
-#~ msgid "Enter the Encryption Key"
-#~ msgstr "Введите ключ шифрования"
+msgid ""
+"The number of days the copies of messages are kept after they were last seen "
+"or deleted. 0 keeps them forever."
+msgstr ""
+
+msgid "Forum Topics Position"
+msgstr ""
+
+msgid ""
+"Where the other topics of a forum are shown while a topic is open: \"auto\" "
+"shows them on the left with their names when there is room, and as icons at "
+"the top otherwise."
+msgstr ""
+
+msgid "Proxy"
+msgstr "Прокси"
+
+msgid "_Save"
+msgstr "_Сохранить"
+
+msgid "Type"
+msgstr "Тип"
+
+msgid "MTProto"
+msgstr "MTProto"
+
+msgid "SOCKS5"
+msgstr "SOCKS5"
+
+msgid "HTTP"
+msgstr "HTTP"
+
+msgid "Server"
+msgstr "Сервер"
+
+msgid "Port"
+msgstr "Порт"
+
+msgid "Secret"
+msgstr "Секрет"
+
+msgid "Proxy Name"
+msgstr "Название прокси"
+
+msgid "Check Connection"
+msgstr "Проверить подключение"
+
+msgid "Edit"
+msgstr "Изменить"
+
+msgid "Check"
+msgstr "Проверить"
+
+msgid "Remove"
+msgstr "Удалить"
+
+msgid "Don't Use Proxy"
+msgstr "Не использовать прокси"
+
+msgid "Use Proxy"
+msgstr "Использовать прокси"
+
+msgid "Automatic Switching"
+msgstr "Автоматическое переключение"
+
+msgid "Try the next proxy from the list when the connection stays down for:"
+msgstr ""
+"Пробовать следующий прокси из списка, если соединение отсутствует более:"
+
+msgid "Switch Deadline"
+msgstr "Срок переключения"
+
+msgid "Proxies"
+msgstr "Прокси"

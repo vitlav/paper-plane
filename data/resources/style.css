@@ -14,6 +14,10 @@
   font-size: 10pt;
 }
 
+button.proxy-shield-on {
+  color: @accent_color;
+}
+
 /* NOTE: The default `accent` class produces
  * a semi-transparent color with separators.
  */

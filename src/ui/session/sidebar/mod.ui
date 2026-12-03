@@ -179,6 +179,14 @@
                         </child>
 
                         <child type="start">
+                          <object class="GtkButton" id="proxy_shield_button">
+                            <property name="action-name">sidebar.show-proxies</property>
+                            <property name="icon-name">proxy-shield-symbolic</property>
+                            <property name="tooltip-text" translatable="yes">Proxy</property>
+                          </object>
+                        </child>
+
+                        <child type="start">
                           <object class="GtkButton">
                             <property name="action-name">sidebar.start-search</property>
                             <property name="icon-name">system-search-symbolic</property>
