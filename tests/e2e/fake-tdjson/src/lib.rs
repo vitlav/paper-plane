@@ -67,6 +67,9 @@ pub struct Engine {
     /// The last read incoming message of every chat, which `viewMessages`
     /// moves forward.
     last_read: HashMap<i64, i64>,
+    /// The last read incoming message of the forum topics whose messages
+    /// were viewed, by chat and topic id.
+    topic_last_read: HashMap<(i64, i32), i64>,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -173,6 +176,7 @@ impl Engine {
             log,
             reactions,
             last_read: HashMap::new(),
+            topic_last_read: HashMap::new(),
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -304,10 +308,12 @@ impl Engine {
             as i32
     }
 
-    /// As TDLib, viewing messages reads the mentions among them and, out of
-    /// forums (whose topics are read one by one), reads the chat up to the
-    /// newest of them: `updateMessageMentionRead` and `updateChatReadInbox`.
-    fn view_messages(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) {
+    /// As TDLib, viewing messages reads the mentions among them and reads
+    /// the chat up to the newest of them: `updateMessageMentionRead` and
+    /// `updateChatReadInbox`. A forum is read topic by topic, and only when
+    /// the messages are viewed in the history of their topic: then the
+    /// topic is read with `updateForumTopic` (see [`Self::read_topic`]).
+    fn view_messages(&mut self, client_id: i32, chat_id: i64, ids: &[i64], source: &str) {
         let Some(messages) = self.messages.get_mut(&chat_id) else {
             return;
         };
@@ -355,6 +361,71 @@ impl Engine {
                 }),
             );
         }
+        if is_forum && source == "messageSourceForumTopicHistory" {
+            self.read_topic(client_id, chat_id, ids);
+        }
+    }
+
+    /// Reads the forum topic of the messages `ids` up to the newest of them.
+    fn read_topic(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) {
+        let topic_id = ids.iter().find_map(|id| {
+            match self.messages.get(&chat_id)?.get(id)?.topic_id.as_ref()? {
+                enums::MessageTopic::Forum(topic) => Some(topic.forum_topic_id),
+                _ => None,
+            }
+        });
+        let Some(spec) = topic_id.and_then(|id| self.topic_spec(chat_id, id)) else {
+            return;
+        };
+        let newest_viewed = ids.iter().copied().max().unwrap_or_default();
+        if newest_viewed <= self.topic_read_state(chat_id, &spec).0 {
+            return;
+        }
+        self.topic_last_read.insert((chat_id, spec.id), newest_viewed);
+        self.update(
+            client_id,
+            enums::Update::ForumTopic(types::UpdateForumTopic {
+                chat_id,
+                forum_topic_id: spec.id,
+                is_pinned: spec.pinned,
+                last_read_inbox_message_id: newest_viewed,
+                last_read_outbox_message_id: 0,
+                unread_mention_count: 0,
+                unread_reaction_count: 0,
+                unread_poll_vote_count: 0,
+                notification_settings: scenario::notification_settings(),
+                draft_message: None,
+            }),
+        );
+    }
+
+    fn topic_spec(&self, chat_id: i64, topic_id: i32) -> Option<scenario::TopicSpec> {
+        let chat = self.scenario.chats.iter().find(|c| c.with.id == chat_id)?;
+        chat.forum.as_ref()?.topics.iter().find(|t| t.id == topic_id).cloned()
+    }
+
+    /// The last read incoming message of a forum topic and the number of
+    /// incoming messages after it. Until the topic is read, the `unread`
+    /// newest incoming messages of the scenario are unread.
+    fn topic_read_state(&self, chat_id: i64, topic: &scenario::TopicSpec) -> (i64, i32) {
+        let wanted = scenario::message_topic(topic.id);
+        let incoming: Vec<i64> = self.messages.get(&chat_id).map_or(vec![], |messages| {
+            messages
+                .values()
+                .filter(|m| m.topic_id == wanted && !m.is_outgoing)
+                .map(|m| m.id)
+                .collect()
+        });
+        let last_read = match self.topic_last_read.get(&(chat_id, topic.id)) {
+            Some(id) => *id,
+            None => match topic.unread.max(0) as usize {
+                0 => incoming.last().copied().unwrap_or_default(),
+                n if n >= incoming.len() => 0,
+                n => incoming[incoming.len() - n] - 1,
+            },
+        };
+        let unread = incoming.iter().filter(|id| **id > last_read).count() as i32;
+        (last_read, unread)
     }
 
     fn ready(&mut self, client_id: i32) {
@@ -374,8 +445,9 @@ impl Engine {
                     .as_array()
                     .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
                     .unwrap_or_default();
+                let source = request["source"]["@type"].as_str().unwrap_or_default().to_owned();
                 self.ok(client_id, extra);
-                self.view_messages(client_id, chat_id, &ids);
+                self.view_messages(client_id, chat_id, &ids, &source);
             }
             "setLogVerbosityLevel" | "setOption" | "openChat" | "closeChat"
             | "sendChatAction" | "setChatDraftMessage" | "toggleChatIsMarkedAsUnread"
@@ -954,7 +1026,11 @@ impl Engine {
                     .topic_history(chat_id, topic.id, 0, 0, 1)
                     .into_iter()
                     .next();
-                scenario::forum_topic(chat_id, topic, last, forum.author.id)
+                let mut topic_ = scenario::forum_topic(chat_id, topic, last, forum.author.id);
+                let (last_read, unread) = self.topic_read_state(chat_id, topic);
+                topic_.last_read_inbox_message_id = last_read;
+                topic_.unread_count = unread;
+                topic_
             })
             .collect();
         topics.sort_by_key(|t| std::cmp::Reverse(t.order));
@@ -1476,6 +1552,50 @@ mod tests {
         let out = view(&mut e, "3");
         let read = out.iter().find(|v| v["@type"] == "updateChatReadInbox").unwrap();
         assert_eq!(read["unread_count"], 0);
+    }
+
+    /// As TDLib, a forum topic is read only when its messages are viewed in
+    /// its history: the topic then has a new last read message and fewer
+    /// unread messages.
+    #[test]
+    fn viewing_in_a_topic_reads_the_topic() {
+        let scenario: Scenario = serde_json::from_str(
+            r#"{"me": {"id": 137, "name": "Me"}, "chats": [{"with": {"id": -100, "name": "Forum"},
+                "forum": {"author": {"id": 1001, "name": "Alice"}, "topics": [
+                    {"id": 1, "name": "General"}, {"id": 3, "name": "Bugs", "unread": 2}]},
+                "messages": [
+                {"id": 1, "text": "general"},
+                {"id": 2, "topic": 3, "text": "read"},
+                {"id": 3, "topic": 3, "text": "unread"},
+                {"id": 4, "topic": 3, "text": "newest"}]}]}"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(scenario, None);
+        let c = e.create_client();
+        let topic = |e: &mut Engine| {
+            e.send(c, r#"{"@type":"getForumTopic","chat_id":-100,"forum_topic_id":3,"@extra":1}"#);
+            let topic = drain(e).pop().unwrap();
+            (topic["last_read_inbox_message_id"].as_i64().unwrap(), topic["unread_count"].as_i64().unwrap())
+        };
+        let view = |e: &mut Engine, source: &str| {
+            e.send(
+                c,
+                &format!(r#"{{"@type":"viewMessages","chat_id":-100,"message_ids":[3,4],"source":{source},"@extra":2}}"#),
+            );
+            drain(e)
+        };
+        assert_eq!(topic(&mut e), (2, 2));
+
+        // Without the topic as the source, the topic stays unread.
+        assert_eq!(types(&view(&mut e, "null")), ["ok"]);
+        assert_eq!(topic(&mut e), (2, 2));
+
+        let out = view(&mut e, r#"{"@type":"messageSourceForumTopicHistory"}"#);
+        let read = out.iter().find(|v| v["@type"] == "updateForumTopic").unwrap();
+        assert_eq!(read["forum_topic_id"], 3);
+        assert_eq!(read["last_read_inbox_message_id"], 4);
+        serde_json::from_value::<enums::Update>(read.clone()).unwrap();
+        assert_eq!(topic(&mut e), (4, 0));
     }
 
     /// A sent text plays the edits and deletions that follow it, as updates

@@ -245,7 +245,7 @@ fn permissions() -> types::ChatPermissions {
     }
 }
 
-fn notification_settings() -> types::ChatNotificationSettings {
+pub fn notification_settings() -> types::ChatNotificationSettings {
     types::ChatNotificationSettings {
         use_default_mute_for: true,
         mute_for: 0,

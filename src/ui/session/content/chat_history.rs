@@ -1764,6 +1764,7 @@ impl ChatHistory {
             };
             let chat_id = chat.id();
             let client_id = chat.session_().client_().id();
+            let source = view_source(self.topic().is_some());
             let viewed_message_ids =
                 Vec::from_iter(imp.viewed_message_ids.borrow().iter().copied());
 
@@ -1779,7 +1780,7 @@ impl ChatHistory {
                 if let Err(e) = tdlib::functions::view_messages(
                     chat_id,
                     viewed_message_ids,
-                    None,
+                    source,
                     true,
                     client_id,
                 )
@@ -1790,6 +1791,14 @@ impl ChatHistory {
             });
         }
     }
+}
+
+/// Where the viewed messages are shown, for `viewMessages`. In a forum topic
+/// TDLib reads the messages in the topic only when told so: without a source
+/// it reads the history of the whole chat, and the unread count of the topic
+/// stays as it was.
+fn view_source(in_topic: bool) -> Option<tdlib::enums::MessageSource> {
+    in_topic.then_some(tdlib::enums::MessageSource::ForumTopicHistory)
 }
 
 /// The responses of the delete dialog besides Cancel, for deleting only for
@@ -1968,6 +1977,17 @@ mod tests {
     fn scroll_down_always_ends_at_the_newest_message() {
         assert_eq!(scroll_down_move(true), ScrollDownMove::ScrollToBottom);
         assert_eq!(scroll_down_move(false), ScrollDownMove::ReopenAtNewest);
+    }
+
+    /// The messages viewed in a forum topic are read in the topic, so that
+    /// its unread count goes down; elsewhere TDLib guesses the source.
+    #[test]
+    fn messages_viewed_in_a_topic_are_read_in_the_topic() {
+        assert!(matches!(
+            view_source(true),
+            Some(tdlib::enums::MessageSource::ForumTopicHistory)
+        ));
+        assert!(view_source(false).is_none());
     }
 
     /// Automatically the topics are on the left when there is room, and at

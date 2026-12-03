@@ -1144,6 +1144,39 @@ def test_forum_is_split_into_topics(app):
     app.assert_all_requests_supported()
 
 
+def test_reading_a_topic_resets_its_unread_count(app):
+    """The messages viewed in a forum topic are read in the topic, as in the
+    official clients: its unread count in the topic list and in the corner
+    goes to 0 and stays there when the history is scrolled back. They used
+    to be reported without the topic as the source, and TDLib then reads
+    the history of the whole chat and leaves the topic unread."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    assert ["3", "Bug Reports", "1"] in topics, topics
+
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the topic read",
+        lambda: (s := app.state()).get("open-topic", [None])[0] == "3"
+        and "corner" in s and corner(s)[1] == 0 and s,
+    )
+    views = [
+        r["request"] for r in app.requests("viewMessages")
+        if r["request"]["chat_id"] == -1001370
+    ]
+    assert views and all(
+        v["source"] and v["source"]["@type"] == "messageSourceForumTopicHistory"
+        for v in views
+    ), views
+    app.wait_for(
+        "the topic without unread messages in the list",
+        lambda: ["3", "Bug Reports", "0"] in topic_rows(app),
+    )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def topic_rows(app):
     """The topics of the open forum (id, name, unread), from state.txt."""
     path = app.out / "state.txt"
@@ -1326,6 +1359,7 @@ TESTS = [
     ("selection-forward", "selection.json", test_selection_forward),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
+    ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
 ]
 

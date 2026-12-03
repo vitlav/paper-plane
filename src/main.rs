@@ -155,11 +155,24 @@ pub(crate) struct ApplicationOptions {
 impl Default for ApplicationOptions {
     fn default() -> Self {
         Self {
-            data_dir: PathBuf::from(glib::user_data_dir().to_str().unwrap()).join("paper-plane"),
+            data_dir: PathBuf::from(glib::user_data_dir().to_str().unwrap())
+                .join(data_dir_name(config::PROFILE)),
             test_dc: Default::default(),
             client_id: config::TG_API_ID,
             client_secret: Cow::Borrowed(config::TG_API_HASH),
         }
+    }
+}
+
+/// The directory, in the user data directory, of the Telegram accounts.
+/// The development builds have their own, so that a build being debugged
+/// never holds the database of the installed application: TDLib locks it,
+/// and the other one then shows an empty window.
+fn data_dir_name(profile: &str) -> &'static str {
+    if profile == "Devel" {
+        "paper-plane-devel"
+    } else {
+        "paper-plane"
     }
 }
 
@@ -210,4 +223,17 @@ fn setup_cli<A: IsA<gio::Application>>(app: A) -> A {
     );
 
     app
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A development build keeps its accounts apart from the installed
+    /// application, which a debugged build used to lock out.
+    #[test]
+    fn development_builds_have_their_own_accounts() {
+        assert_eq!(data_dir_name("Devel"), "paper-plane-devel");
+        assert_eq!(data_dir_name(""), "paper-plane");
+    }
 }
