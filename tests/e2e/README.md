@@ -18,7 +18,17 @@ The artifacts directory (`--artifacts`) holds, per test, the profile,
 | `../../src/automation.rs` | GActions of the Devel profile: `auto-state`, `auto-list-chats`, `auto-open-chat`, `auto-send-text`, `auto-screenshot`, `auto-submit-phone`, `auto-submit-code`. |
 | `run.py` | Starts the app with the fake through `LD_LIBRARY_PATH`, drives it with `gdbus` and asserts. |
 
-Running it against a Devel build installed into a prefix:
+`build-aux/e2e.sh` does all of it: it builds the Devel profile, installs it
+into `_inst`, builds the fake for the TDLib the app links and runs the tests
+under Xvfb, keeping the artifacts in `_e2e` (`BUILD_DIR`, `PREFIX` and
+`ARTIFACTS` change them); its arguments go to `run.py`:
+
+```sh
+build-aux/e2e.sh                  # all the tests
+build-aux/e2e.sh -k new-group     # those whose name contains it
+```
+
+The same by hand, against a Devel build installed into a prefix:
 
 ```sh
 meson setup _build -Dprofile=development -Dprefix=$PWD/_inst && meson install -C _build
@@ -71,6 +81,12 @@ directory.
   both. The fake keeps a `td.binlog` in the database directory, as TDLib
   does, so the restarted application finds the session again.
 
+- **new-group-and-channel**: a group is created from the dialog of the main
+  menu with two contacts, one of whom the privacy settings keep out (the
+  scenario's `uninvitable`, named in a toast), and a channel with a
+  description; each new chat is opened and listed (`getContacts`,
+  `createNewBasicGroupChat`, `createNewSupergroupChat`).
+
 ## Why a fake libtdjson (investigation, 2026-11)
 
 Options that were considered:
@@ -108,7 +124,7 @@ fake.
 
 ## Next steps
 
-- Scenarios for groups and channels, media (photos, albums, voice notes,
+- Scenarios for messages in groups and channels, media (photos, albums, voice notes,
   stickers), reactions, edits and deletions.
 - Replay a recorded `requests.jsonl` to check that a change does not alter
   what the app asks TDLib for.
