@@ -48,7 +48,11 @@ fn one_line(text: &str) -> String {
 
 /// The desktop entry of a shortcut. The portal sets the name and the icon
 /// itself, and runs the Exec line in the sandbox of a Flatpak.
-pub(crate) fn desktop_entry(link: &str, sandboxed: bool, name_and_icon: Option<(&str, &Path)>) -> String {
+pub(crate) fn desktop_entry(
+    link: &str,
+    sandboxed: bool,
+    name_and_icon: Option<(&str, &Path)>,
+) -> String {
     let mut entry = String::from("[Desktop Entry]\nType=Application\n");
     if let Some((name, icon)) = name_and_icon {
         entry.push_str(&format!("Name={}\n", one_line(name)));
@@ -226,7 +230,8 @@ fn install_by_hand(
 ) -> Result<(), String> {
     let data_dir = glib::user_data_dir();
     let icon_dir = data_dir.join("paper-plane").join("mini-app-icons");
-    let icon_path: PathBuf = icon_dir.join(format!("{}.{extension}", id.trim_end_matches(".desktop")));
+    let icon_path: PathBuf =
+        icon_dir.join(format!("{}.{extension}", id.trim_end_matches(".desktop")));
     let applications = data_dir.join("applications");
 
     std::fs::create_dir_all(&icon_dir)
