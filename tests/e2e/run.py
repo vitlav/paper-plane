@@ -139,7 +139,10 @@ class App:
         path.unlink(missing_ok=True)
         self.action("auto-state")
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
-        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {}, "archive": {}}
+        state = {
+            "messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {},
+            "archive": {}, "gifs": {},
+        }
         for line in text.splitlines():
             fields = line.split("\t")
             if fields[0] == "message":
@@ -148,6 +151,9 @@ class App:
                 state[fields[0]][int(fields[1])] = fields[2]
             elif fields[0] == "animation":
                 state["animations"][int(fields[1])] = fields[2]
+            elif fields[0] == "gif":
+                state["gifs"][int(fields[1])] = fields[2]
+                state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
             elif fields[0] == "archive":
                 state["archive"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "reply":
@@ -476,6 +482,40 @@ def test_animated_emoji_have_skin_tones(app):
     stickers = {r["request"]["file_id"] for r in app.requests("downloadFile")}
     assert len(stickers) == 3, stickers
     app.screenshot("animated-emoji")
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_gifs_play_and_pause_on_click(app):
+    """A GIF at the bottom of a scrolled chat is downloaded, then played
+    inline by a click, paused by the next one and played again by a third
+    (fix/gif-playback): the tile keeps its click handler once its stream is
+    created, and counts as visible although the chat is scrolled."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    app.wait_for("the GIF in the history", lambda: app.state()["gifs"].get(32) == "none")
+    scroll = app.state()["scroll"]
+    assert float(scroll[0]) > 0, f"the chat is not scrolled: {scroll}"
+    downloads = app.wait_for("the GIF download", lambda: app.requests("downloadFile"))
+    assert downloads[0]["request"]["file_id"] == 105032, downloads
+    time.sleep(0.5)  # The download status reaches the tile.
+    assert app.state()["gifs"][32] == "none", "played before a click"
+
+    def gif():
+        return app.state()["gifs"].get(32)
+
+    app.action("auto-click-animations")
+    app.wait_for("the GIF playing after a click", lambda: gif() == "playing")
+    app.screenshot("gif-playing")
+
+    app.action("auto-click-animations")
+    app.wait_for("the GIF paused by the second click", lambda: gif() == "paused")
+    time.sleep(0.5)
+    assert gif() == "paused", "the paused GIF resumed by itself"
+
+    app.action("auto-click-animations")
+    app.wait_for("the GIF playing again after the third click", lambda: gif() == "playing")
 
     app.quit()
     app.assert_all_requests_supported()
@@ -1434,6 +1474,7 @@ TESTS = [
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
+    ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),

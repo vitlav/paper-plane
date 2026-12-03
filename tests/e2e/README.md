@@ -72,6 +72,12 @@ directory.
   tone modifier; as TDLib, the fake sends the animation of the emoji without
   the modifier and `animatedEmoji.fitzpatrick_type`, and the app draws it with
   that skin tone (`animation` lines of `auto-state`).
+- **gifs-play-and-pause-on-click**: a GIF (the fake sends a two-second WebM,
+  `fake-tdjson/data/animation.webm`) is downloaded but not played until a
+  click; clicks on its tile (`auto-click-animations`, through the click
+  gesture of the tile) play, pause and play it again (`gif` lines of
+  `auto-state`). The tile used to lose its click handler once its stream
+  was created, so the second click did nothing.
 - **deleted-and-edited-messages-are-kept**: with `keep-deleted-messages` on,
   Alice edits and deletes her messages (the `remote` events of the scenario,
   played after the user sends a given text). The deleted message stays,

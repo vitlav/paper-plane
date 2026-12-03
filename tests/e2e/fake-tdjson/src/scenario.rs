@@ -189,6 +189,10 @@ pub struct MessageSpec {
     /// A photo (with `text` as its caption), downloaded from the fake.
     #[serde(default)]
     pub photo: bool,
+    /// An animation (GIF) with `text` as its caption, downloaded from the
+    /// fake as a short WebM video.
+    #[serde(default)]
+    pub animation: bool,
     /// A file with this name (with `text` as its caption).
     #[serde(default)]
     pub document: Option<String>,
@@ -719,6 +723,31 @@ pub fn photo_content(file_id: i32, size: i64, caption: &str) -> enums::MessageCo
             }],
         },
         video: None,
+        caption: types::FormattedText {
+            text: caption.to_owned(),
+            entities: vec![],
+        },
+        show_caption_above_media: false,
+        has_spoiler: false,
+        is_secret: false,
+    })
+}
+
+/// An animation (a GIF, which Telegram sends as a silent video), with
+/// `caption`.
+pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::MessageContent {
+    enums::MessageContent::MessageAnimation(types::MessageAnimation {
+        animation: types::Animation {
+            duration: 2,
+            width: 64,
+            height: 48,
+            file_name: "animation.webm".to_owned(),
+            mime_type: "video/webm".to_owned(),
+            has_stickers: false,
+            minithumbnail: None,
+            thumbnail: None,
+            animation: file(file_id, None, size),
+        },
         caption: types::FormattedText {
             text: caption.to_owned(),
             entities: vec![],

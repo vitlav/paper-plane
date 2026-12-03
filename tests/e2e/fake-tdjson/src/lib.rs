@@ -79,6 +79,9 @@ const PHOTO: &[u8] = include_bytes!("../data/photo.png");
 /// The animation of every animated emoji: a skin colored circle with a
 /// `fitz` table, as in the animated emoji of Telegram.
 const EMOJI: &[u8] = include_bytes!("../data/emoji.json");
+/// The video of every animation (GIF): two seconds of a bouncing ball in
+/// VP8, as small as a GIF of Telegram is large.
+const ANIMATION: &[u8] = include_bytes!("../data/animation.webm");
 
 impl Engine {
     pub fn new(scenario: Scenario, log: Option<std::fs::File>) -> Self {
@@ -94,6 +97,7 @@ impl Engine {
                 text: format!("Message {n}"),
                 ago: oldest_ago + 60 * (chat.filler - n + 1) as i32,
                 photo: false,
+                animation: false,
                 document: None,
                 voice: None,
                 topic: None,
@@ -140,6 +144,9 @@ impl Engine {
                         message.content = scenario::document_content(file_id, name, &m.text);
                     } else if let Some(duration) = m.voice {
                         message.content = scenario::voice_note_content(file_id, duration, &m.text);
+                    } else if m.animation {
+                        message.content =
+                            scenario::animation_content(file_id, ANIMATION.len() as i64, &m.text);
                     } else if m.animated_emoji {
                         message.content =
                             scenario::animated_emoji_content(file_id, EMOJI.len() as i64, &m.text);
@@ -899,6 +906,8 @@ impl Engine {
                 let id = request["file_id"].as_i64().unwrap_or_default() as i32;
                 let (name, data) = if self.is_sticker_file(id) {
                     (format!("{id}.json"), EMOJI)
+                } else if self.is_animation_file(id) {
+                    (format!("{id}.webm"), ANIMATION)
                 } else {
                     (format!("{id}.png"), PHOTO)
                 };
@@ -1154,6 +1163,18 @@ impl Engine {
             .any(|message| match &message.content {
                 enums::MessageContent::MessageAnimatedEmoji(data) => {
                     data.animated_emoji.sticker.as_ref().map(|s| s.sticker.id) == Some(file_id)
+                }
+                _ => false,
+            })
+    }
+
+    fn is_animation_file(&self, file_id: i32) -> bool {
+        self.messages
+            .values()
+            .flat_map(|chat| chat.values())
+            .any(|message| match &message.content {
+                enums::MessageContent::MessageAnimation(data) => {
+                    data.animation.animation.id == file_id
                 }
                 _ => false,
             })

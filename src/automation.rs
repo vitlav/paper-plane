@@ -316,6 +316,9 @@ impl Application {
         self.add_auto_action("auto-download-media", None, |app, _| {
             app.auto_download_media()
         });
+        self.add_auto_action("auto-click-animations", None, |app, _| {
+            app.auto_click_animations()
+        });
         self.add_auto_action(
             "auto-new-chat",
             Some(glib::VariantTy::STRING),
@@ -684,6 +687,21 @@ impl Application {
                         .map_or_else(|| "none".to_owned(), |tone| format!("{tone:?}"));
                     out.push_str(&format!("animation\t{}\t{skin_tone}\n", message.id()));
                 }
+                // The inline playback of the shown GIFs.
+                for tile in descendants::<ui::MediaVideoTile>(row.upcast_ref()) {
+                    if tile.is_animation() {
+                        out.push_str(&format!(
+                            "gif\t{}\t{}\t{}\n",
+                            message.id(),
+                            tile.playback_state(),
+                            if tile.is_visible_on_screen() {
+                                "visible"
+                            } else {
+                                "hidden"
+                            },
+                        ));
+                    }
+                }
             }
 
             let ids: Vec<String> = history
@@ -983,6 +1001,22 @@ impl Application {
             if let Some(tile) = widget.downcast_ref::<ui::MediaPhotoTile>() {
                 if tile.offers_download() {
                     tile.click_download();
+                }
+            }
+        });
+    }
+
+    /// Clicks the animations (GIFs) of the chat history, through the click
+    /// gesture of their tiles.
+    fn auto_click_animations(&self) {
+        let Some(history) = self.chat_history() else {
+            log::warn!("auto-click-animations: no chat history");
+            return;
+        };
+        walk(history.upcast_ref(), &mut |widget| {
+            if let Some(tile) = widget.downcast_ref::<ui::MediaVideoTile>() {
+                if tile.is_animation() {
+                    tile.click();
                 }
             }
         });
