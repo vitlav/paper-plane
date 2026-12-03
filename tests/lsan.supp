@@ -48,6 +48,10 @@ leak:g_dbus_connection_
 leak:gst_init
 leak:gst_registry_
 
+# WebKitGTK and JavaScriptCore retain graphics and runtime caches until exit.
+leak:libwebkitgtk-6.0.so
+leak:libjavascriptcoregtk-6.0.so
+
 # The unit tests create clients without TDLib clients behind them (client id 0
 # of model::test_support), whose requests stay queued inside libtdjson.
 leak:libtdjson.so
