@@ -14,11 +14,10 @@ use glib::subclass::Signal;
 use gtk::glib;
 use gtk::CompositeTemplate;
 
+use super::forum_topic_icon::ForumTopicIcon;
 use crate::model;
 use crate::strings;
 use crate::utils;
-
-use super::forum_topic_icon::ForumTopicIcon;
 
 mod imp {
     use super::*;

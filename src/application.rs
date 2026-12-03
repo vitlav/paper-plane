@@ -142,9 +142,10 @@ impl Application {
             if let Some(session) = view.session() {
                 return Some(session);
             }
-            let logging_in = view.active_client().and_then(|client| client.state()).is_some_and(
-                |state| state.is::<crate::model::ClientStateAuth>(),
-            );
+            let logging_in = view
+                .active_client()
+                .and_then(|client| client.state())
+                .is_some_and(|state| state.is::<crate::model::ClientStateAuth>());
             if logging_in {
                 return None;
             }

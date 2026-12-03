@@ -9,17 +9,15 @@ use std::sync::OnceLock;
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
+use gettextrs::gettext;
 use glib::clone;
 use glib::subclass::Signal;
 use gtk::gio;
 use gtk::glib;
 
-use gettextrs::gettext;
-
+use super::forum_topic_icon::ForumTopicIcon;
 use crate::model;
 use crate::utils;
-
-use super::forum_topic_icon::ForumTopicIcon;
 
 /// The size of the topic icons.
 const ICON_SIZE: i32 = 32;
@@ -581,7 +579,8 @@ impl ForumTopicChip {
             imp.badge.remove_css_class("unread-mention-count");
             imp.badge.add_css_class("unread-count");
         }
-        imp.badge.set_visible(!show_names && (has_mention || unread > 0));
+        imp.badge
+            .set_visible(!show_names && (has_mention || unread > 0));
     }
 }
 

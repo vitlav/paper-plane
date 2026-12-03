@@ -120,7 +120,9 @@ async fn bot(session: &model::ClientStateSession, username: &str) -> Option<mode
     let tdlib::enums::ChatType::Private(private) = chat.r#type else {
         return None;
     };
-    session.try_user(private.user_id).filter(|user| user.is_bot())
+    session
+        .try_user(private.user_id)
+        .filter(|user| user.is_bot())
 }
 
 /// Asks a yes/no question about a link.
@@ -130,7 +132,10 @@ async fn confirm(widget: &gtk::Widget, heading: String, body: String, accept: &s
             window.present();
         }
     }
-    let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
+    let dialog = adw::AlertDialog::builder()
+        .heading(heading)
+        .body(body)
+        .build();
     dialog.add_responses(&[("cancel", &gettext("_Cancel")), ("accept", accept)]);
     dialog.set_default_response(Some("accept"));
     dialog.set_close_response("cancel");
@@ -324,7 +329,9 @@ mod tests {
     fn telegram_links() {
         assert!(is_telegram_link("tg://resolve?domain=shop137_bot&startapp"));
         assert!(is_telegram_link("TG://resolve?domain=bot"));
-        assert!(is_telegram_link("https://t.me/shop137_bot/app?startapp=137"));
+        assert!(is_telegram_link(
+            "https://t.me/shop137_bot/app?startapp=137"
+        ));
         assert!(is_telegram_link("http://telegram.me/joinchat/abc"));
         assert!(is_telegram_link("https://telegram.dog/durov"));
         assert!(is_telegram_link("https://shop137.t.me"));
@@ -350,7 +357,10 @@ mod tests {
             "https://t.me/shop137_bot/app?startapp=137",
             "https://t.me/durov",
         ] {
-            assert_eq!(from_command_line(&gio::File::for_commandline_arg(link)), link);
+            assert_eq!(
+                from_command_line(&gio::File::for_commandline_arg(link)),
+                link
+            );
         }
     }
 }
