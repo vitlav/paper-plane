@@ -786,6 +786,12 @@ impl MediaVideoTile {
         thumbnail.is_visible() && thumbnail.has_paintable()
     }
 
+    /// The width of the preview in pixels, see
+    /// [`MediaThumbnail::preview_width`].
+    pub(crate) fn preview_width(&self) -> i32 {
+        self.imp().thumbnail.preview_width()
+    }
+
     /// Whether enough of the tile is visible on screen for its playback.
     pub(crate) fn is_visible_on_screen(&self) -> bool {
         self.imp().visible_on_screen.get()

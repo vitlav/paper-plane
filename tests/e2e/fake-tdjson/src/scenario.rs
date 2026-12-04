@@ -750,6 +750,11 @@ pub fn photo_content(file_id: i32, size: i64, caption: &str) -> enums::MessageCo
 const ANIMATION_MINITHUMBNAIL: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGM4YWMDRww4OQArRg8Bc3oMDAAAAABJRU5ErkJggg==";
 
+/// The file of the thumbnail of the animation whose file is `file_id`.
+pub fn animation_thumbnail_file_id(file_id: i32) -> i32 {
+    file_id + 1_000_000
+}
+
 /// An animation (a GIF, which Telegram sends as a silent video), with
 /// `caption`.
 pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::MessageContent {
@@ -768,7 +773,15 @@ pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::Messa
                 height: 3,
                 data: ANIMATION_MINITHUMBNAIL.to_owned(),
             }),
-            thumbnail: None,
+            // As Telegram, the thumbnail of a GIF is a short MPEG4 video
+            // (the fake serves its WebM), whose first frame is the sharp
+            // preview.
+            thumbnail: Some(types::Thumbnail {
+                format: enums::ThumbnailFormat::Mpeg4,
+                width: 64,
+                height: 48,
+                file: file(animation_thumbnail_file_id(file_id), None, size),
+            }),
             animation: file(file_id, None, size),
         },
         caption: types::FormattedText {

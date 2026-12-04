@@ -77,7 +77,9 @@ directory.
   click; clicks on its tile (`auto-click-animations`, through the click
   gesture of the tile) play, pause and play it again (`gif` lines of
   `auto-state`). The tile used to lose its click handler once its stream
-  was created, so the second click did nothing.
+  was created, so the second click did nothing. As Telegram, the fake sends
+  the thumbnail of the GIF as a video, whose first frame must be the preview
+  instead of the blurred minithumbnail.
 - **deleted-and-edited-messages-are-kept**: with `keep-deleted-messages` on,
   Alice edits and deletes her messages (the `remote` events of the scenario,
   played after the user sends a given text). The deleted message stays,

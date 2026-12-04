@@ -36,6 +36,7 @@ pub(crate) use self::login::OtherDevice as LoginOtherDevice;
 pub(crate) use self::login::Password as LoginPassword;
 pub(crate) use self::login::PhoneNumber as LoginPhoneNumber;
 pub(crate) use self::login::Registration as LoginRegistration;
+pub(crate) use self::session::decode_video_frame;
 pub(crate) use self::session::telegram_link;
 pub(crate) use self::session::AudioPlayerBar;
 pub(crate) use self::session::Background;

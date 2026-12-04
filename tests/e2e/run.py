@@ -155,6 +155,7 @@ class App:
                 state["gifs"][int(fields[1])] = fields[2]
                 state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
                 state.setdefault("gif-shown", {})[int(fields[1])] = fields[4]
+                state.setdefault("gif-preview-width", {})[int(fields[1])] = int(fields[5])
             elif fields[0] == "archive":
                 state["archive"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "reply":
@@ -600,17 +601,29 @@ def test_gifs_play_and_pause_on_click(app):
     """A GIF at the bottom of a scrolled chat is downloaded, then played
     inline by a click, paused by the next one and played again by a third
     (fix/gif-playback): the tile keeps its click handler once its stream is
-    created, and counts as visible although the chat is scrolled."""
+    created, and counts as visible although the chat is scrolled. Before
+    the click, the first frame of its MPEG4 thumbnail is the preview, not
+    the blurred minithumbnail (fix/gif-thumbnail)."""
     app.wait_until_logged_in()
     app.open_chat(1005)
     app.wait_for("the GIF in the history", lambda: app.state()["gifs"].get(32) == "none")
     scroll = app.state()["scroll"]
     assert float(scroll[0]) > 0, f"the chat is not scrolled: {scroll}"
-    downloads = app.wait_for("the GIF download", lambda: app.requests("downloadFile"))
-    assert downloads[0]["request"]["file_id"] == 105032, downloads
+    def downloaded():
+        return {d["request"]["file_id"] for d in app.requests("downloadFile")}
+
+    app.wait_for("the GIF and its thumbnail downloaded", lambda: {105032, 1105032} <= downloaded())
     time.sleep(0.5)  # The download status reaches the tile.
     assert app.state()["gifs"][32] == "none", "played before a click"
-    assert app.state()["gif-shown"][32] == "preview", "no blurred preview before a click"
+    assert app.state()["gif-shown"][32] == "preview", "no preview before a click"
+    # The MPEG4 thumbnail is 64 pixels wide, the minithumbnail 4: a GIF
+    # used to be previewed by a smudge, as its thumbnail was decoded as an
+    # image (fix/gif-thumbnail).
+    app.wait_for(
+        "the frame of the thumbnail as the preview",
+        lambda: app.state()["gif-preview-width"].get(32) == 64,
+    )
+    app.screenshot("gif-preview")
 
     def gif():
         return app.state()["gifs"].get(32)

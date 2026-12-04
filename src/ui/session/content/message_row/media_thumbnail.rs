@@ -91,6 +91,22 @@ mod imp {
     }
 }
 
+/// Decodes the thumbnail at `path`. Telegram sends the thumbnails of
+/// animations as short videos, whose first frame is the preview.
+fn decode_thumbnail(
+    path: &str,
+    format: &tdlib::enums::ThumbnailFormat,
+) -> Result<gdk::MemoryTexture, String> {
+    use tdlib::enums::ThumbnailFormat;
+
+    match format {
+        ThumbnailFormat::Mpeg4 | ThumbnailFormat::Gif | ThumbnailFormat::Webm => {
+            crate::ui::decode_video_frame(path)
+        }
+        _ => utils::decode_image_from_path(path).map_err(|e| e.to_string()),
+    }
+}
+
 glib::wrapper! {
     pub(crate) struct MediaThumbnail(ObjectSubclass<imp::MediaThumbnail>)
         @extends gtk::Widget,
@@ -133,6 +149,15 @@ impl MediaThumbnail {
         self.imp().picture.paintable().is_some()
     }
 
+    /// The width of the shown preview in pixels, 0 without one: the
+    /// minithumbnail is a few pixels wide, the thumbnail as wide as a tile.
+    pub(crate) fn preview_width(&self) -> i32 {
+        self.imp()
+            .picture
+            .paintable()
+            .map_or(0, |paintable| paintable.intrinsic_width())
+    }
+
     /// Stores the high-resolution thumbnail, if any, so that a higher-quality
     /// preview can be shown once it is downloaded.
     pub(crate) fn set_thumbnail(&self, thumbnail: Option<&tdlib::types::Thumbnail>) {
@@ -172,13 +197,14 @@ impl MediaThumbnail {
 
         let generation = imp.generation.get();
         let path = thumbnail.file.local.path.clone();
+        let format = thumbnail.format.clone();
         drop(thumbnail_ref);
 
         utils::spawn(clone!(
             #[weak(rename_to = obj)]
             self,
             async move {
-                let result = gio::spawn_blocking(move || utils::decode_image_from_path(&path))
+                let result = gio::spawn_blocking(move || decode_thumbnail(&path, &format))
                     .await
                     .unwrap();
 
@@ -191,7 +217,7 @@ impl MediaThumbnail {
                         obj.show_thumbnail_texture(Some(&texture));
                     }
                     Err(e) => {
-                        log::warn!("Error decoding a thumbnail: {e:?}");
+                        log::warn!("Error decoding a thumbnail: {e}");
                         obj.show_thumbnail_texture(None);
                     }
                 }
@@ -293,18 +319,18 @@ impl MediaThumbnail {
                         thumbnail.file = file;
                     }
 
-                    let path = obj
+                    let thumbnail = obj
                         .imp()
                         .thumbnail
                         .borrow()
                         .as_ref()
-                        .map(|t| t.file.local.path.clone());
+                        .map(|t| (t.file.local.path.clone(), t.format.clone()));
 
-                    let Some(path) = path else {
+                    let Some((path, format)) = thumbnail else {
                         return;
                     };
 
-                    let result = gio::spawn_blocking(move || utils::decode_image_from_path(&path))
+                    let result = gio::spawn_blocking(move || decode_thumbnail(&path, &format))
                         .await
                         .unwrap();
 
@@ -317,7 +343,7 @@ impl MediaThumbnail {
                             obj.show_thumbnail_texture(Some(&texture));
                         }
                         Err(e) => {
-                            log::warn!("Error decoding a thumbnail: {e:?}");
+                            log::warn!("Error decoding a thumbnail: {e}");
                             obj.show_thumbnail_texture(None);
                         }
                     }
