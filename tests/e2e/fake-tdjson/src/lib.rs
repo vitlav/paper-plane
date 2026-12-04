@@ -581,6 +581,7 @@ impl Engine {
             }
             "searchChats" | "searchChatsOnServer" => {
                 let query = request["query"].as_str().unwrap_or_default().to_lowercase();
+                self.play_remote_events_after_search(client_id, &query);
                 let chat_ids: Vec<i64> = self
                     .scenario
                     .chats
@@ -1423,21 +1424,29 @@ impl Engine {
             }),
         );
 
-        self.play_remote_events(client_id, &text);
+        let events = self.remote_events(|event| event.after_sent == text);
+        self.play_remote_events(client_id, events);
     }
 
-    /// Plays the edits and deletions of the other participants that follow
-    /// the sent `text`, as TDLib reports them: the new content, then the
-    /// date of the edit; deletions as permanent ones.
-    fn play_remote_events(&mut self, client_id: i32, text: &str) {
-        let events: Vec<scenario::RemoteEvent> = self
-            .scenario
-            .remote
-            .iter()
-            .filter(|event| event.after_sent == text)
-            .cloned()
-            .collect();
+    fn remote_events(&self, when: impl Fn(&scenario::RemoteEvent) -> bool) -> Vec<scenario::RemoteEvent> {
+        self.scenario.remote.iter().filter(|event| when(event)).cloned().collect()
+    }
+
+    fn play_remote_events_after_search(&mut self, client_id: i32, query: &str) {
+        let events = self.remote_events(|event| {
+            !event.after_search.is_empty() && event.after_search.to_lowercase() == query
+        });
+        self.play_remote_events(client_id, events);
+    }
+
+    /// Plays the edits, deletions and new messages of the other
+    /// participants, as TDLib reports them: the new content, then the date
+    /// of the edit; deletions as permanent ones; a new message, then the
+    /// unread count of the chat. A message that is already there (the
+    /// sidebar searches twice, locally and on the server) is not sent again.
+    fn play_remote_events(&mut self, client_id: i32, events: Vec<scenario::RemoteEvent>) {
         for event in events {
+            self.play_incoming(client_id, &event);
             let Some(messages) = self.messages.get_mut(&event.chat) else {
                 continue;
             };
@@ -1484,6 +1493,47 @@ impl Engine {
                     }),
                 );
             }
+        }
+    }
+}
+
+impl Engine {
+    fn play_incoming(&mut self, client_id: i32, event: &scenario::RemoteEvent) {
+        let date = self.scenario.now;
+        for incoming in &event.incoming {
+            let Some(messages) = self.messages.get_mut(&event.chat) else {
+                return;
+            };
+            if messages.contains_key(&incoming.id) {
+                continue;
+            }
+            let message = scenario::text_message(
+                event.chat,
+                incoming.id,
+                event.chat,
+                false,
+                date,
+                &incoming.text,
+                None,
+            );
+            messages.insert(incoming.id, message.clone());
+            let last_read = self.last_read.get(&event.chat).copied().unwrap_or_default();
+            let unread_count = messages
+                .range(last_read + 1..)
+                .filter(|(_, m)| !m.is_outgoing)
+                .count() as i32;
+            self.update(
+                client_id,
+                enums::Update::NewMessage(types::UpdateNewMessage { message }),
+            );
+            self.update(
+                client_id,
+                enums::Update::ChatReadInbox(types::UpdateChatReadInbox {
+                    chat_id: event.chat,
+                    last_read_inbox_message_id: last_read,
+                    unread_count,
+                }),
+            );
         }
     }
 }
@@ -1760,6 +1810,35 @@ mod tests {
         assert_eq!(read["last_read_inbox_message_id"], 4);
         serde_json::from_value::<enums::Update>(read.clone()).unwrap();
         assert_eq!(topic(&mut e), (4, 0));
+    }
+
+    /// A search plays the new messages that follow it, once, with the unread
+    /// count of the chat; viewing the message reads it.
+    #[test]
+    fn searches_play_incoming_messages() {
+        let scenario: Scenario = serde_json::from_str(
+            r#"{"me": {"id": 137, "name": "Me"}, "chats": [{"with": {"id": 1001, "name": "Alice"},
+                "messages": [{"id": 1, "text": "read"}]}],
+                "remote": [{"after_search": "Ping", "chat": 1001, "incoming": [{"id": 2, "text": "new"}]}]}"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(scenario, None);
+        let c = e.create_client();
+        let search = |e: &mut Engine| {
+            e.send(c, r#"{"@type":"searchChats","query":"ping","limit":10,"@extra":1}"#);
+            drain(e)
+        };
+        let out = search(&mut e);
+        let new = out.iter().find(|v| v["@type"] == "updateNewMessage").unwrap();
+        assert_eq!(new["message"]["id"], 2);
+        assert_eq!(new["message"]["is_outgoing"], false);
+        let read = out.iter().find(|v| v["@type"] == "updateChatReadInbox").unwrap();
+        assert_eq!(read["unread_count"], 2);
+        for update in out.iter().filter(|v| v.get("@extra").is_none()) {
+            serde_json::from_value::<enums::Update>(update.clone()).unwrap();
+        }
+        assert!(!types(&search(&mut e)).contains(&"updateNewMessage".to_owned()));
+        assert_eq!(e.history(1001, 0, 0, 10).iter().map(|m| m.id).collect::<Vec<_>>(), [2, 1]);
     }
 
     /// A sent text plays the edits and deletions that follow it, as updates
