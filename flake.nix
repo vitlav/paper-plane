@@ -265,6 +265,10 @@
           cargoRoot = "tests/e2e/fake-tdjson";
           buildAndTestSubdir = "tests/e2e/fake-tdjson";
           cargoLock.lockFile = ./tests/e2e/fake-tdjson/Cargo.lock;
+          # The schema of the TDLib the application links, instead of the
+          # default of tests/e2e/fake-tdjson/.cargo/config.toml: it also
+          # gives the SONAME of the fake (build.rs).
+          TDLIB_RS_TL_FILE = "tl/api_${(tdlibFor pkgs).version}.tl";
           postInstall = ''
             install -Dm644 "$(find target -name libtdjson.so -path '*/release/*' | head -1)" \
               $out/lib/libtdjson.so
@@ -307,6 +311,7 @@
                   python3 ${./tests/e2e}/run.py \
                     --app ${packages.paper-plane-devel}/bin/paper-plane \
                     --fake-lib ${packages.fake-tdjson}/lib/libtdjson.so \
+                    --tdlib-version ${(tdlibFor pkgs).version} \
                     --artifacts $out
               '';
         }
