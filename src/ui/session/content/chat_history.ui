@@ -150,8 +150,6 @@
                     <child>
                       <object class="GtkRevealer" id="scroll_down_revealer">
                         <property name="transition-type">slide-up</property>
-                        <property name="reveal-child" bind-source="PaplChatHistory"
-                          bind-property="sticky" bind-flags="sync-create|invert-boolean"/>
                         <child>
                           <object class="GtkOverlay">
                             <child type="overlay">

@@ -47,11 +47,15 @@ pub struct Scenario {
     pub uninvitable: Vec<i64>,
 }
 
-/// Edits and deletions by somebody else, played once the user sent the
-/// text `after_sent`, after the sent message.
+/// Edits, deletions and new messages by somebody else, played once the
+/// user sent the text `after_sent`, after the sent message, or searched for
+/// `after_search` in the sidebar (which leaves the open chat as it is).
 #[derive(Debug, Clone, Deserialize)]
 pub struct RemoteEvent {
+    #[serde(default)]
     pub after_sent: String,
+    #[serde(default)]
+    pub after_search: String,
     pub chat: i64,
     /// A message that gets a new text.
     #[serde(default)]
@@ -59,6 +63,15 @@ pub struct RemoteEvent {
     /// Messages that are deleted for everyone.
     #[serde(default)]
     pub delete: Vec<i64>,
+    /// New messages from the other side of the chat.
+    #[serde(default)]
+    pub incoming: Vec<RemoteIncoming>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RemoteIncoming {
+    pub id: i64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

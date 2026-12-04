@@ -1,0 +1,24 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "chats": [
+    {
+      "with": { "id": 1005, "name": "Erin Example" },
+      "filler": 299,
+      "messages": [
+        { "id": 300, "text": "The newest message from Erin", "ago": 30 }
+      ]
+    },
+    {
+      "with": { "id": 1002, "name": "Bob Example" },
+      "messages": [
+        { "id": 1, "text": "Bob says hello", "ago": 86400 }
+      ]
+    }
+  ],
+  "remote": [
+    { "after_search": "zzfirst", "chat": 1005, "incoming": [{ "id": 301, "text": "Erin at the bottom" }] },
+    { "after_search": "zzsecond", "chat": 1005, "incoming": [{ "id": 302, "text": "Erin above the bottom" }] },
+    { "after_search": "zzthird", "chat": 1005, "incoming": [{ "id": 303, "text": "Erin again" }] }
+  ]
+}

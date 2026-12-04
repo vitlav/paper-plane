@@ -778,6 +778,7 @@ impl Application {
             out.push_str(&format!("download-offers\t{downloads}\n"));
             {
                 let adj = history.scrolled_window().vadjustment();
+                out.push_str(&format!("filling\t{}\n", history.is_filling()));
                 out.push_str(&format!(
                     "scroll\t{}\t{}\t{}\n",
                     adj.value(),

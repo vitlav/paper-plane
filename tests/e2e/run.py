@@ -583,8 +583,12 @@ def test_runs_in_the_background(app):
 
 
 def at_bottom(state):
+    """Whether the history is filled and shown down to its bottom: an opened
+    history is at the bottom of nothing before, and is then scrolled down
+    while it is filled."""
     value, page, upper = (float(x) for x in state["scroll"])
-    return value + page >= upper - 2
+    filling = state.get("filling", ["false"])[0] == "true"
+    return not filling and upper > 0 and value + page >= upper - 2
 
 
 def test_sending_reveals_the_message(app):
@@ -608,6 +612,10 @@ def test_sending_reveals_the_message(app):
     )
     sent = [id_ for id_, text in state["messages"] if text == "Can you see this?"]
     assert len(sent) == 1, f"the sent message is shown {len(sent)} times"
+    # At the sent message, the button is hidden, and shown above it.
+    expect_corner(app, "no scroll-down button at the sent message", False, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the scroll-down button above the sent message", True, bottom=False)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -678,6 +686,136 @@ def test_scrolling_loads_older_messages(app):
     app.assert_all_requests_supported()
 
 
+def expect_corner(app, what, shown, unread=None, bottom=None):
+    """Waits until the scroll-down button is shown or hidden (with `unread`
+    on it, when given) and, when given, the view is at the bottom or not.
+    Returns the state."""
+    def ok(s):
+        if "corner" not in s or "scroll" not in s:
+            return None
+        button, count, _ = corner(s)
+        if button != shown or (unread is not None and count != unread):
+            return None
+        if bottom is not None and at_bottom(s) != bottom:
+            return None
+        return s
+    return app.wait_for(what, lambda: ok(app.state()))
+
+
+def test_scroll_down_button_follows_new_messages(app):
+    """As in the official clients: a new message at the bottom is scrolled
+    into view and read, and the button stays hidden; a new message while
+    the view is above the bottom leaves the view where it is, and the
+    button shows it as unread until it brings the view down to it."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    expect_corner(app, "Erin's chat at the bottom", False, 0, bottom=True)
+
+    app.action("auto-search", "'zzfirst'")
+    app.wait_for(
+        "the new message at the bottom, read",
+        lambda: (r := history_ids(app, 1005)) and 301 in r[1] and at_bottom(r[0])
+        and corner(r[0]) == (False, 0, 0)
+        and {r[0]: r[2] for r in app.chat_rows()}.get("1005") == "0" and r,
+    )
+
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom", True, 0, bottom=False)
+    app.action("auto-search", "'zzsecond'")
+    state = expect_corner(app, "the new message counted on the button", True, 1, bottom=False)
+    assert 302 in [i for i, _ in state["messages"]], "the new message is not loaded"
+
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    expect_corner(app, "the new message read at the bottom", False, 0, bottom=True)
+    viewed = {i for r in app.requests("viewMessages") for i in r["request"]["message_ids"]}
+    assert 302 in viewed, "the new message was not viewed"
+
+    # Once more at the bottom, after the button brought the view there.
+    app.action("auto-search", "'zzthird'")
+    expect_corner(app, "the third message read at the bottom", False, 0, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom again", True, 0, bottom=False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_scroll_down_button_after_switching_chats(app):
+    """The button follows the open chat: away from the bottom in one chat,
+    another read chat opens at the bottom without it, and the first one
+    too, and scrolling up there shows it again."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    expect_corner(app, "Erin's chat at the bottom", False, 0, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom", True, 0, bottom=False)
+
+    app.open_chat(1002)
+    app.wait_for(
+        "Bob's chat without the button",
+        lambda: (r := history_ids(app, 1002)) and 1 in r[1] and "corner" in r[0]
+        and corner(r[0]) == (False, 0, 0) and r,
+    )
+    app.open_chat(1005)
+    app.wait_for(
+        "Erin's chat at the bottom again",
+        lambda: (r := history_ids(app, 1005)) and 300 in r[1] and at_bottom(r[0])
+        and corner(r[0]) == (False, 0, 0) and r,
+    )
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom of Erin's chat", True, 0, bottom=False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_scroll_down_button_is_hidden_in_a_short_chat(app):
+    """A chat whose messages fit in the view cannot be scrolled down, so the
+    button is not shown, from the moment the chat is opened."""
+    app.wait_until_logged_in()
+    app.open_chat(1002)
+    # Not even while the chat is loading: it would flash up on each opening.
+    deadline = time.monotonic() + 3
+    seen = []
+    while time.monotonic() < deadline:
+        s = app.state()
+        if s.get("open-chat", [None])[0] == "1002" and "corner" in s:
+            seen.append((corner(s), s.get("scroll")))
+    assert seen and all(c == (False, 0, 0) for c, _ in seen), f"the button in a chat that fits: {seen}"
+    assert float(seen[-1][1][1]) > 0, f"Bob's chat was not laid out: {seen[-1]}"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_scroll_down_button_is_shown_above_the_bottom(app):
+    """In a read chat, the scroll-down button is shown whenever the view is
+    not at the bottom, as in the official clients, also after the chat was
+    opened at the bottom and the button was pressed there. Scrolling to the
+    bottom used to leave a flag up when the view was already there, and the
+    button then stayed hidden when the user scrolled up."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    app.wait_for(
+        "the history of Erin's chat at the bottom",
+        lambda: (r := history_ids(app, 1005)) and r[1] and at_bottom(r[0]) and r,
+    )
+    for attempt in ("after opening", "after pressing the button at the bottom"):
+        app.action("auto-scroll", "0.5")
+        app.wait_for(
+            f"the scroll-down button in the middle of the chat {attempt}",
+            lambda: (s := app.state()) and not at_bottom(s) and "corner" in s
+            and corner(s) == (True, 0, 0) and s,
+        )
+        app.action("auto-scroll", "1.0")
+        app.wait_for(
+            "no scroll-down button at the bottom",
+            lambda: (s := app.state()) and at_bottom(s) and "corner" in s
+            and corner(s)[0] is False and s,
+        )
+        app.action("auto-history-action", "('scroll-down', int64 0)")
+        app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_jump_to_message_and_back_to_the_newest(app):
     """Jumping to an old message (as a reply does) loads the history around
     it; the scroll-down button then re-opens the history at the newest
@@ -694,6 +832,7 @@ def test_jump_to_message_and_back_to_the_newest(app):
         "the history anchored at message 5",
         lambda: (r := history_ids(app, 1005)) and r[0]["history"][1] == "5" and 5 in r[1] and r,
     )
+    expect_corner(app, "the scroll-down button at the old message", True, 0)
 
     app.action("auto-history-action", "('scroll-down', int64 0)")
     state, ids = app.wait_for(
@@ -703,6 +842,9 @@ def test_jump_to_message_and_back_to_the_newest(app):
     assert 5 not in ids, "the old messages are still loaded"
     # Re-opened at the newest message: no anchor
     assert state["history"] == ["true", "0"], state["history"]
+    expect_corner(app, "no scroll-down button at the newest message", False, 0, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the scroll-down button above the newest message", True, 0, bottom=False)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -750,6 +892,9 @@ def test_scroll_down_reaches_the_newest_and_reads_the_chat(app):
     assert 151 in viewed, "the newest message was not viewed"
     rows = {r[0]: r[2] for r in app.chat_rows()}
     assert rows["1004"] == "0", rows
+    # Read, the button is back without a count above the bottom.
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the scroll-down button above the bottom of the read chat", True, 0, bottom=False)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1480,6 +1625,10 @@ TESTS = [
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
     ("scrolling-loads-older-messages", "long-read-chat.json", test_scrolling_loads_older_messages),
+    ("scroll-down-button-is-shown-above-the-bottom", "long-read-chat.json", test_scroll_down_button_is_shown_above_the_bottom),
+    ("scroll-down-button-follows-new-messages", "scroll-button.json", test_scroll_down_button_follows_new_messages),
+    ("scroll-down-button-after-switching-chats", "scroll-button.json", test_scroll_down_button_after_switching_chats),
+    ("scroll-down-button-is-hidden-in-a-short-chat", "two-chats.json", test_scroll_down_button_is_hidden_in_a_short_chat),
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
