@@ -188,6 +188,18 @@ text bubble, plain text in the chat list, replies and notifications):
 one (`getFullRichMessage`, the fake TDLib has no rich messages) and the bubble
 in a running application.
 
+The composer (fix/composer-input): an opened chat or forum topic puts the
+cursor into it; a long text grows it a line at a time, the text filling it
+from the top edge to the bottom one (GTK kept the scroll of a text view
+resized during its scroll animation, so the text hid under the top edge above
+an empty strip), and once it is at its highest the text is scrolled to the
+cursor; a long press on a touchscreen opens the menu of the text (paste,
+emoji...): `e2e:composer-grows-with-the-text`,
+`e2e:composer-menu-on-long-press`,
+`unit:ui::components::message_entry::tests::the_scroll_range_is_stale_unless_it_is_the_height`,
+and the `fix/composer-input` mutations in tests/mutations.py. The long press
+itself needs a touchscreen; the tests open the menu as its handler does.
+
 ## Known gaps
 
 None. The behaviour that the independent review of 2026-11-20 found untested is

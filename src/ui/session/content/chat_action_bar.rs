@@ -1122,6 +1122,15 @@ impl ChatActionBar {
         self.notify("chat");
     }
 
+    /// Puts the cursor into the composer, if the chat has one: a channel
+    /// shows a mute button instead.
+    pub(crate) fn focus_composer(&self) {
+        let imp = self.imp();
+        if imp.action_bar_stack.visible_child_name().as_deref() == Some("entry") {
+            imp.message_entry.grab_focus();
+        }
+    }
+
     /// Replaces the text of the composer, e.g. with an inline query, and
     /// focuses it.
     pub(crate) fn set_composer_text(&self, text: &str) {

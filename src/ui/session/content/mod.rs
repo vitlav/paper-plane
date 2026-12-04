@@ -232,6 +232,12 @@ impl Content {
             &imp.history_page
         };
         imp.navigation_view.replace(&[root.get()]);
+
+        // The messages are typed right away, as in the official clients; a
+        // forum shows its topics first.
+        if chat.is_some() && !is_forum {
+            imp.chat_history.focus_composer();
+        }
     }
 
     /// Shows the messages of the forum topic `topic` of the current chat.
@@ -256,6 +262,7 @@ impl Content {
         if imp.navigation_view.visible_page().as_ref() != Some(&*imp.history_page) {
             imp.navigation_view.push(&*imp.history_page);
         }
+        imp.chat_history.focus_composer();
     }
 }
 

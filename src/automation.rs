@@ -170,6 +170,17 @@ impl Application {
         );
         self.add_auto_action("auto-back", None, |app, _| app.auto_back());
         self.add_auto_action(
+            "auto-composer-text",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()) {
+                Some(text) => app.auto_composer_text(text),
+                None => log::warn!("auto-composer-text: missing text"),
+            },
+        );
+        self.add_auto_action("auto-composer-menu", None, |app, _| {
+            app.auto_composer_menu()
+        });
+        self.add_auto_action(
             "auto-send-text",
             Some(glib::VariantTy::STRING),
             |app, p| match p.and_then(|p| p.get::<String>()) {
@@ -616,6 +627,9 @@ impl Application {
                 .and_then(|p| p.tag())
             {
                 out.push_str(&format!("content-page\t{view}\n"));
+            }
+            if let Some(entry) = self.auto_composer() {
+                out.push_str(&format!("composer\t{}\n", entry.auto_state()));
             }
             if let Some(notice) = self
                 .auto_window()
@@ -1092,6 +1106,30 @@ impl Application {
     }
 
     /// Types `text` into the composer of the open chat and sends it.
+    fn auto_composer(&self) -> Option<ui::MessageEntry> {
+        let window = self.auto_window()?;
+        let bar = descendant::<ui::ChatActionBar>(window.upcast_ref())?;
+        descendant::<ui::MessageEntry>(bar.upcast_ref())
+    }
+
+    /// Types `text` into the composer at the cursor, without sending it.
+    fn auto_composer_text(&self, text: String) {
+        let Some(entry) = self.auto_composer() else {
+            log::warn!("auto-composer-text: no composer");
+            return;
+        };
+        entry.auto_type(&text);
+    }
+
+    /// Opens the menu of the composer as a long press in its middle does.
+    fn auto_composer_menu(&self) {
+        let Some(entry) = self.auto_composer() else {
+            log::warn!("auto-composer-menu: no composer");
+            return;
+        };
+        entry.long_press_at_middle();
+    }
+
     fn auto_send_text(&self, text: String) {
         let Some(window) = self.auto_window() else {
             return;
