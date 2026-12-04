@@ -4,6 +4,8 @@ mod section;
 mod section_row;
 
 use std::sync::OnceLock;
+use std::time::Duration;
+use std::time::Instant;
 
 use gettextrs::gettext;
 use glib::clone;
@@ -344,6 +346,7 @@ impl Search {
         // Search public chats
         match tdlib::functions::search_public_chats(query, None, session.client_().id()).await {
             Ok(tdlib::enums::Chats::Chats(data)) if !data.chat_ids.is_empty() => {
+                wait_for_known_chats(&session, &data.chat_ids).await;
                 list.append(&Section::new(SectionType::Global));
 
                 let chats: Vec<model::Chat> = data
@@ -409,4 +412,15 @@ fn known_chat(session: &model::ClientStateSession, id: ChatId) -> Option<model::
         log::warn!("Search result {id} is not a known chat yet, leaving it out");
     }
     chat
+}
+
+/// TDLib sends `updateNewChat` before the result of `searchPublicChats`, but
+/// the update and the reply are dispatched to the main context separately.
+/// Give the queued updates a chance to populate the session before resolving
+/// the returned chat ids.
+async fn wait_for_known_chats(session: &model::ClientStateSession, ids: &[ChatId]) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while ids.iter().any(|id| session.try_chat(*id).is_none()) && Instant::now() < deadline {
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
 }

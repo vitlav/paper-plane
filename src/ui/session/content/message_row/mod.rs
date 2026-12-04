@@ -144,9 +144,11 @@ mod imp {
             klass.install_action("message-row.select", None, move |widget, _, _| {
                 widget.select()
             });
-            klass.install_action("message-row.show-edit-history", None, move |widget, _, _| {
-                widget.show_edit_history()
-            });
+            klass.install_action(
+                "message-row.show-edit-history",
+                None,
+                move |widget, _, _| widget.show_edit_history(),
+            );
             klass.install_action("message-row.forget-deleted", None, move |widget, _, _| {
                 widget.forget_deleted()
             });
@@ -1053,7 +1055,8 @@ fn deleted_rows_gtk_check() {
             removed,
             move |_, _| removed.set(true)
         ));
-        row.activate_action("message-row.forget-deleted", None).unwrap();
+        row.activate_action("message-row.forget-deleted", None)
+            .unwrap();
         assert!(removed.get(), "the deleted message was not removed");
         let context = glib::MainContext::ref_thread_default();
         assert!(context.block_on(message.versions()).is_empty());
