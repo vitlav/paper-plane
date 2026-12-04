@@ -394,7 +394,12 @@ impl MediaVideoTile {
             #[weak(rename_to = obj)]
             self,
             move |_| {
-                obj.imp().prepared_handler_id.take();
+                let imp = obj.imp();
+                imp.prepared_handler_id.take();
+                // The preview is an overlay above the picture: once the
+                // stream has its first frame, it must step aside, or it
+                // hides the animation playing below it.
+                imp.thumbnail.set_visible(false);
                 obj.maybe_start_playback();
             }
         ));
@@ -452,6 +457,7 @@ impl MediaVideoTile {
 
         // Show the preview, so that the tile is not empty once the
         // media stream is closed.
+        imp.thumbnail.set_visible(true);
         self.try_show_thumbnail();
     }
 
@@ -773,6 +779,13 @@ impl MediaVideoTile {
         }
     }
 
+    /// Whether the preview (minithumbnail or thumbnail) is drawn above the
+    /// picture of the stream, hiding it.
+    pub(crate) fn is_preview_shown(&self) -> bool {
+        let thumbnail = &self.imp().thumbnail;
+        thumbnail.is_visible() && thumbnail.has_paintable()
+    }
+
     /// Whether enough of the tile is visible on screen for its playback.
     pub(crate) fn is_visible_on_screen(&self) -> bool {
         self.imp().visible_on_screen.get()
@@ -886,7 +899,21 @@ pub(crate) fn gtk_check() {
             file_name: "loop.mp4".to_owned(),
             mime_type: "video/mp4".to_owned(),
             has_stickers: false,
-            minithumbnail: None,
+            minithumbnail: Some(tdlib::types::Minithumbnail {
+                width: 1,
+                height: 1,
+                data: glib::base64_encode(
+                    &gdk::MemoryTexture::new(
+                        1,
+                        1,
+                        gdk::MemoryFormat::R8g8b8a8,
+                        &glib::Bytes::from_owned(vec![255u8, 0, 0, 255]),
+                        4,
+                    )
+                    .save_to_png_bytes(),
+                )
+                .into(),
+            }),
             thumbnail: None,
             animation: animation_file,
         };
@@ -914,6 +941,7 @@ pub(crate) fn gtk_check() {
         // A click creates the stream and plays it, muted and looping, as
         // soon as it is ready.
         tile.toggle_playback();
+        assert!(tile.is_preview_shown(), "no preview before the playback");
         let media = wait(true).expect("a media stream");
         assert!(
             media.is_playing(),
@@ -922,6 +950,11 @@ pub(crate) fn gtk_check() {
         );
         assert!(media.is_muted());
         assert!(media.is_loop());
+        // The preview is an overlay above the stream, which it would hide.
+        assert!(
+            !tile.is_preview_shown(),
+            "the preview hides the playing animation"
+        );
 
         // Another click pauses it, and it stays paused.
         tile.toggle_playback();
@@ -944,6 +977,10 @@ pub(crate) fn gtk_check() {
         assert!(
             imp.click_handler_id.borrow().is_some(),
             "the tile ignores clicks once its stream is closed"
+        );
+        assert!(
+            tile.is_preview_shown(),
+            "the tile is empty once its stream is closed"
         );
     });
 }

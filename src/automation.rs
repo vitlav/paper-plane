@@ -705,13 +705,18 @@ impl Application {
                 for tile in descendants::<ui::MediaVideoTile>(row.upcast_ref()) {
                     if tile.is_animation() {
                         out.push_str(&format!(
-                            "gif\t{}\t{}\t{}\n",
+                            "gif\t{}\t{}\t{}\t{}\n",
                             message.id(),
                             tile.playback_state(),
                             if tile.is_visible_on_screen() {
                                 "visible"
                             } else {
                                 "hidden"
+                            },
+                            if tile.is_preview_shown() {
+                                "preview"
+                            } else {
+                                "stream"
                             },
                         ));
                     }

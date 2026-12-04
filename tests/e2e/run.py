@@ -154,6 +154,7 @@ class App:
             elif fields[0] == "gif":
                 state["gifs"][int(fields[1])] = fields[2]
                 state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
+                state.setdefault("gif-shown", {})[int(fields[1])] = fields[4]
             elif fields[0] == "archive":
                 state["archive"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "reply":
@@ -609,21 +610,30 @@ def test_gifs_play_and_pause_on_click(app):
     assert downloads[0]["request"]["file_id"] == 105032, downloads
     time.sleep(0.5)  # The download status reaches the tile.
     assert app.state()["gifs"][32] == "none", "played before a click"
+    assert app.state()["gif-shown"][32] == "preview", "no blurred preview before a click"
 
     def gif():
         return app.state()["gifs"].get(32)
 
+    def shown():
+        return app.state()["gif-shown"].get(32)
+
     app.action("auto-click-animations")
     app.wait_for("the GIF playing after a click", lambda: gif() == "playing")
     app.screenshot("gif-playing")
+    # The preview is an overlay above the stream: left in place, it hid the
+    # playing GIF on the phone (fix/gif-playback).
+    assert shown() == "stream", "the blurred preview hides the playing GIF"
 
     app.action("auto-click-animations")
     app.wait_for("the GIF paused by the second click", lambda: gif() == "paused")
     time.sleep(0.5)
     assert gif() == "paused", "the paused GIF resumed by itself"
+    assert shown() == "stream", "the paused GIF is hidden by its preview"
 
     app.action("auto-click-animations")
     app.wait_for("the GIF playing again after the third click", lambda: gif() == "playing")
+    assert shown() == "stream", "the blurred preview hides the playing GIF"
 
     app.quit()
     app.assert_all_requests_supported()

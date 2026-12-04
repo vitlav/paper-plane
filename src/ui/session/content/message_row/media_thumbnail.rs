@@ -128,6 +128,11 @@ impl MediaThumbnail {
         self.imp().preview.borrow().clone()
     }
 
+    /// Whether a preview is set, so that the component is not transparent.
+    pub(crate) fn has_paintable(&self) -> bool {
+        self.imp().picture.paintable().is_some()
+    }
+
     /// Stores the high-resolution thumbnail, if any, so that a higher-quality
     /// preview can be shown once it is downloaded.
     pub(crate) fn set_thumbnail(&self, thumbnail: Option<&tdlib::types::Thumbnail>) {
