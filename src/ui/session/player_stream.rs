@@ -137,6 +137,87 @@ fn init_gstreamer() {
     });
 }
 
+/// How long the first frame of a video may take to be decoded.
+const FIRST_FRAME_TIMEOUT: gst::ClockTime = gst::ClockTime::from_seconds(5);
+
+/// Decodes the first frame of the video at `path`.
+///
+/// Telegram sends the thumbnail of an animation as a short MPEG4 video
+/// instead of an image, so the frame shown as its preview must be decoded
+/// by GStreamer. Blocks until the frame is decoded, so it must be called on
+/// a worker thread.
+pub(crate) fn decode_video_frame(path: &str) -> Result<gdk::MemoryTexture, String> {
+    init_gstreamer();
+
+    let uri = glib::filename_to_uri(path, None).map_err(|e| e.to_string())?;
+    // Any raw video is decoded, whatever its memory (hardware decoders
+    // output DMABufs): the conversion asks the decoder for frames in the
+    // system memory, as RGBA that GDK can show.
+    let description = format!(
+        "uridecodebin uri=\"{uri}\" caps=\"video/x-raw(ANY)\" ! videoconvert \
+         ! video/x-raw,format=RGBA ! appsink name=sink sync=false max-buffers=1"
+    );
+    let pipeline = gst::parse::launch(&description)
+        .map_err(|e| e.to_string())?
+        .downcast::<gst::Pipeline>()
+        .map_err(|_| "not a pipeline".to_owned())?;
+
+    let result = preroll_frame(&pipeline);
+    let _ = pipeline.set_state(gst::State::Null);
+    result
+}
+
+/// Prerolls `pipeline` and returns the frame its sink got.
+fn preroll_frame(pipeline: &gst::Pipeline) -> Result<gdk::MemoryTexture, String> {
+    let error = || {
+        pipeline
+            .bus()
+            .and_then(|bus| bus.pop_filtered(&[gst::MessageType::Error]))
+            .and_then(|message| match message.view() {
+                gst::MessageView::Error(error) => Some(error.error().to_string()),
+                _ => None,
+            })
+            .unwrap_or_else(|| "the video could not be prerolled".to_owned())
+    };
+
+    pipeline
+        .set_state(gst::State::Paused)
+        .map_err(|_| error())?;
+    let (state, _, _) = pipeline.state(FIRST_FRAME_TIMEOUT);
+    state.map_err(|_| error())?;
+
+    let sink = pipeline.by_name("sink").ok_or("no sink")?;
+    let sample = sink
+        .emit_by_name::<Option<gst::Sample>>("pull-preroll", &[])
+        .ok_or_else(error)?;
+
+    let structure = sample
+        .caps()
+        .and_then(|caps| caps.structure(0))
+        .ok_or("no caps")?;
+    let width = structure.get::<i32>("width").map_err(|e| e.to_string())?;
+    let height = structure.get::<i32>("height").map_err(|e| e.to_string())?;
+    let buffer = sample.buffer().ok_or("no buffer")?;
+    let map = buffer.map_readable().map_err(|e| e.to_string())?;
+
+    // Every row of RGBA is a multiple of 4 bytes, so it isn't padded.
+    let stride = width as usize * 4;
+    if width <= 0 || height <= 0 || map.len() < stride * height as usize {
+        return Err(format!(
+            "a frame of {} bytes for {width}x{height}",
+            map.len()
+        ));
+    }
+
+    Ok(gdk::MemoryTexture::new(
+        width,
+        height,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from(&map[..stride * height as usize]),
+        stride,
+    ))
+}
+
 /// Creates the video sink of the pipeline and the paintable it renders to.
 ///
 /// Must be called on the main thread, which owns the paintable.
@@ -823,6 +904,22 @@ pub(super) mod tests {
     /// main thread staying responsive while the pipeline is stuck. Needs
     /// GTK, see `ui::tests`.
     pub(crate) fn check() {
+        eprintln!("first video frames");
+
+        // The WebM of the e2e tests, 64x48 as the MPEG4 thumbnails of GIFs.
+        let webm = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/e2e/fake-tdjson/data/animation.webm"
+        );
+        let frame = decode_video_frame(webm).expect("the first frame");
+        assert_eq!((frame.width(), frame.height()), (64, 48));
+        assert!(decode_video_frame("/nonexistent/thumbnail.mp4").is_err());
+        let wav = silent_wav("first-frame");
+        assert!(
+            decode_video_frame(wav.to_str().unwrap()).is_err(),
+            "a frame of a file without video"
+        );
+
         eprintln!("player stream");
 
         let wav = silent_wav("player-stream");

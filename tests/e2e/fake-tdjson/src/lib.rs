@@ -909,6 +909,8 @@ impl Engine {
                     (format!("{id}.json"), EMOJI)
                 } else if self.is_animation_file(id) {
                     (format!("{id}.webm"), ANIMATION)
+                } else if self.is_animation_thumbnail_file(id) {
+                    (format!("{id}.mp4"), ANIMATION)
                 } else {
                     (format!("{id}.png"), PHOTO)
                 };
@@ -1177,6 +1179,21 @@ impl Engine {
                 enums::MessageContent::MessageAnimation(data) => {
                     data.animation.animation.id == file_id
                 }
+                _ => false,
+            })
+    }
+
+    /// Whether the file is the thumbnail of an animation of a message.
+    fn is_animation_thumbnail_file(&self, file_id: i32) -> bool {
+        self.messages
+            .values()
+            .flat_map(|chat| chat.values())
+            .any(|message| match &message.content {
+                enums::MessageContent::MessageAnimation(data) => data
+                    .animation
+                    .thumbnail
+                    .as_ref()
+                    .is_some_and(|thumbnail| thumbnail.file.id == file_id),
                 _ => false,
             })
     }

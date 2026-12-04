@@ -68,6 +68,7 @@ pub(crate) use self::content::ViewerItem;
 pub(crate) use self::new_chat_dialog::NewChatDialog;
 pub(crate) use self::new_chat_dialog::NewChatKind;
 use self::playback_manager::PlaybackManager;
+pub(crate) use self::player_stream::decode_video_frame;
 pub(crate) use self::preferences_dialog::PreferencesDialog;
 pub(crate) use self::row::Row;
 pub(crate) use self::sidebar::Avatar as SidebarAvatar;
