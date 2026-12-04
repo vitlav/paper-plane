@@ -690,6 +690,10 @@ pub fn photo_content(file_id: i32, size: i64, caption: &str) -> enums::MessageCo
     })
 }
 
+/// A 4x3 PNG, base64-encoded as TDLib sends minithumbnails.
+const ANIMATION_MINITHUMBNAIL: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGM4YWMDRww4OQArRg8Bc3oMDAAAAABJRU5ErkJggg==";
+
 /// An animation (a GIF, which Telegram sends as a silent video), with
 /// `caption`.
 pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::MessageContent {
@@ -701,7 +705,13 @@ pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::Messa
             file_name: "animation.webm".to_owned(),
             mime_type: "video/webm".to_owned(),
             has_stickers: false,
-            minithumbnail: None,
+            // A blurred preview, as Telegram sends with every GIF: it is
+            // shown above the stream until the GIF plays.
+            minithumbnail: Some(types::Minithumbnail {
+                width: 4,
+                height: 3,
+                data: ANIMATION_MINITHUMBNAIL.to_owned(),
+            }),
             thumbnail: None,
             animation: file(file_id, None, size),
         },
