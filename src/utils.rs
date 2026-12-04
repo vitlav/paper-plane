@@ -16,6 +16,8 @@ use crate::i18n::gettext_f;
 use crate::APPLICATION_OPTS;
 use crate::TEMP_DIR;
 
+pub(crate) mod proxy_link;
+
 fn protocol_re() -> &'static Regex {
     static PROTOCOL_RE: OnceLock<Regex> = OnceLock::new();
     PROTOCOL_RE.get_or_init(|| Regex::new(r"^\w+://").unwrap())

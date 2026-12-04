@@ -183,8 +183,9 @@ msgstr ""
 
 #: src/application.rs:191
 msgid ""
-"<span size=\"small\">Map data by                 <a href=\"https://www."
-"openstreetmap.org\">OpenStreetMap</a>                 and contributors</span>"
+"<span size=\"small\">Map data by                 <a href=\"https://"
+"www.openstreetmap.org\">OpenStreetMap</a>                 and contributors</"
+"span>"
 msgstr ""
 
 #: src/application.rs:197
@@ -1346,4 +1347,190 @@ msgstr ""
 
 #: src/ui/session/switcher.blp:41
 msgid "New Session"
+msgstr ""
+
+msgid "Add Proxy"
+msgstr ""
+
+msgid "Edit Proxy"
+msgstr ""
+
+msgid "Checking…"
+msgstr ""
+
+#, rust-format
+msgid "Available ({ping} ms)"
+msgstr ""
+
+msgid "Unavailable"
+msgstr ""
+
+msgid "Could not save the proxy"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "5 seconds"
+msgstr ""
+
+msgid "10 seconds"
+msgstr ""
+
+msgid "15 seconds"
+msgstr ""
+
+msgid "30 seconds"
+msgstr ""
+
+msgid "60 seconds"
+msgstr ""
+
+msgid "Add a proxy first"
+msgstr ""
+
+msgid "Automatic proxy switch deadline"
+msgstr ""
+
+msgid ""
+"Seconds without a connection after which the next proxy from the list is "
+"tried. 0 disables automatic switching."
+msgstr ""
+
+msgid "Run in Background"
+msgstr ""
+
+msgid ""
+"Whether to keep running after closing the window to continue receiving "
+"notifications"
+msgstr ""
+
+msgid "Auto-Download Media"
+msgstr ""
+
+msgid ""
+"Whether to download media automatically. When this is true, the per-content "
+"settings below are used to decide which media is downloaded."
+msgstr ""
+
+msgid "Auto-Download Photos"
+msgstr ""
+
+msgid "Whether to download photos automatically."
+msgstr ""
+
+msgid "Auto-Download Videos"
+msgstr ""
+
+msgid "Whether to download videos automatically."
+msgstr ""
+
+msgid "Maximum Video Size"
+msgstr ""
+
+msgid ""
+"The maximum size (in bytes) of a video that should be downloaded "
+"automatically. Videos larger than this will be shown as a preview with a "
+"download button."
+msgstr ""
+
+msgid "Auto-Download Files"
+msgstr ""
+
+msgid "Whether to download files automatically."
+msgstr ""
+
+msgid "Maximum File Size"
+msgstr ""
+
+msgid ""
+"The maximum size (in bytes) of a file that should be downloaded "
+"automatically. Files larger than this will be shown as a preview with a "
+"download button."
+msgstr ""
+
+msgid "Keep Deleted Messages and Edits"
+msgstr ""
+
+msgid ""
+"Whether to keep a copy of the messages that are received, so that deleted "
+"messages and the previous versions of edited messages can be shown. Messages "
+"of secret chats and disappearing messages are never kept."
+msgstr ""
+
+msgid "Keep Messages For"
+msgstr ""
+
+msgid ""
+"The number of days the copies of messages are kept after they were last seen "
+"or deleted. 0 keeps them forever."
+msgstr ""
+
+msgid "Forum Topics Position"
+msgstr ""
+
+msgid ""
+"Where the other topics of a forum are shown while a topic is open: \"auto\" "
+"shows them on the left with their names when there is room, and as icons at "
+"the top otherwise."
+msgstr ""
+
+msgid "Proxy"
+msgstr ""
+
+msgid "_Save"
+msgstr ""
+
+msgid "Type"
+msgstr ""
+
+msgid "MTProto"
+msgstr ""
+
+msgid "SOCKS5"
+msgstr ""
+
+msgid "HTTP"
+msgstr ""
+
+msgid "Server"
+msgstr ""
+
+msgid "Port"
+msgstr ""
+
+msgid "Secret"
+msgstr ""
+
+msgid "Proxy Name"
+msgstr ""
+
+msgid "Check Connection"
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "Check"
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
+msgid "Don't Use Proxy"
+msgstr ""
+
+msgid "Use Proxy"
+msgstr ""
+
+msgid "Automatic Switching"
+msgstr ""
+
+msgid "Try the next proxy from the list when the connection stays down for:"
+msgstr ""
+
+msgid "Switch Deadline"
+msgstr ""
+
+msgid "Proxies"
 msgstr ""

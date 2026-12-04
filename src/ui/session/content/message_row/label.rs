@@ -12,6 +12,7 @@ use gtk::subclass::prelude::*;
 use gtk::CompositeTemplate;
 
 use crate::ui;
+use crate::utils;
 
 const OBJECT_REPLACEMENT_CHARACTER: char = '\u{FFFC}';
 /// Follows the spacer in the text view, see `fill_text_view`.
@@ -162,12 +163,24 @@ mod imp {
 
             // While selecting, a link must not open, whatever activates it.
             let weak = self.obj().downgrade();
-            self.label.connect_activate_link(move |_, _| {
-                if weak.upgrade().is_some_and(|obj| obj.is_selecting()) {
-                    glib::Propagation::Stop
-                } else {
-                    glib::Propagation::Proceed
+            self.label.connect_activate_link(move |_, uri| {
+                let Some(obj) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                if obj.is_selecting() {
+                    return glib::Propagation::Stop;
                 }
+                let Some(link) = utils::proxy_link::parse_proxy_link(uri) else {
+                    return glib::Propagation::Proceed;
+                };
+                let Some(session) = utils::ancestor::<_, ui::Session>(&obj).model() else {
+                    return glib::Propagation::Proceed;
+                };
+                let Some(window) = obj.root().and_downcast::<gtk::Window>() else {
+                    return glib::Propagation::Proceed;
+                };
+                ui::ProxyEditor::for_link(&window, &session.client_(), &link);
+                glib::Propagation::Stop
             });
 
             // The text can be selected with a mouse, as on the desktop, but

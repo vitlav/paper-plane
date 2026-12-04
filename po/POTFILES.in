@@ -31,6 +31,8 @@ src/model/country_list.rs
 src/model/message.rs
 src/model/message_forward_info.rs
 src/model/message_interaction_info.rs
+src/model/proxies.rs
+src/model/proxy_manager.rs
 src/model/mod.rs
 src/model/secret_chat.rs
 src/model/sponsored_message.rs
@@ -76,6 +78,12 @@ src/ui/login/phone_number.rs
 src/ui/login/registration.blp
 src/ui/login/registration.rs
 src/ui/mod.rs
+src/ui/proxy_editor.blp
+src/ui/proxy_editor.rs
+src/ui/proxy_row.blp
+src/ui/proxy_row.rs
+src/ui/proxy_window.blp
+src/ui/proxy_window.rs
 src/ui/session/audio_player_bar.rs
 src/ui/session/contacts_window/mod.rs
 src/ui/session/contacts_window/mod.ui
@@ -151,6 +159,7 @@ src/ui/session/sidebar/chat_folder/row_menu.blp
 src/ui/session/sidebar/mini_thumbnail.rs
 src/ui/session/sidebar/mod.rs
 src/ui/session/sidebar/mod.ui
+src/ui/session/sidebar/mod.ui
 src/ui/session/sidebar/row.blp
 src/ui/session/sidebar/row.rs
 src/ui/session/sidebar/row_menu.blp
@@ -168,3 +177,4 @@ src/ui/session/switcher.rs
 src/ui/window.blp
 src/ui/window.rs
 src/utils.rs
+src/utils/proxy_link.rs

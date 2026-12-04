@@ -44,6 +44,9 @@ mod imp {
         pub(super) state: RefCell<Option<glib::Object>>,
         #[property(get, set)]
         pub(super) active: Cell<bool>,
+        #[property(get)]
+        pub(super) connection_online: Cell<bool>,
+        pub(super) proxies: OnceCell<model::ProxyManager>,
     }
 
     #[glib::object_subclass]
@@ -99,6 +102,36 @@ impl Client {
 
     pub(crate) fn client_manager_(&self) -> model::ClientManager {
         self.client_manager().unwrap()
+    }
+
+    pub(crate) fn proxies(&self) -> model::ProxyManager {
+        let imp = self.imp();
+        imp.proxies
+            .get_or_init(|| {
+                let manager = model::ProxyManager::new(self);
+                manager.set_connection_online(imp.connection_online.get());
+                utils::spawn(clone!(
+                    #[weak]
+                    manager,
+                    async move {
+                        manager.refresh().await;
+                    }
+                ));
+                manager
+            })
+            .clone()
+    }
+
+    fn set_connection_online(&self, online: bool) {
+        let imp = self.imp();
+        if imp.connection_online.get() == online {
+            return;
+        }
+        imp.connection_online.set(online);
+        self.notify_connection_online();
+        if let Some(manager) = imp.proxies.get() {
+            manager.set_connection_online(online);
+        }
     }
 
     async fn init(&self) {
@@ -324,6 +357,12 @@ impl Client {
                     .unwrap()
                     .handle_update(state),
             },
+            Update::ConnectionState(state) => {
+                self.set_connection_online(matches!(
+                    state.state,
+                    tdlib::enums::ConnectionState::Ready
+                ));
+            }
             _ => {
                 let state = self.state().unwrap();
 

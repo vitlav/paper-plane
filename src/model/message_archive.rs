@@ -19,9 +19,9 @@
 //! before it.
 
 use std::cell::Cell;
-use std::rc::Rc;
 use std::path::Path;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc;
 
 use rusqlite::params;
@@ -201,7 +201,14 @@ impl Store {
 
         if let Some((old_fingerprint, old_json, old_since)) = old {
             if old_fingerprint != new_fingerprint {
-                push_edit(&transaction, message.chat_id, message.id, &old_json, old_since, now)?;
+                push_edit(
+                    &transaction,
+                    message.chat_id,
+                    message.id,
+                    &old_json,
+                    old_since,
+                    now,
+                )?;
             }
         }
 
@@ -590,7 +597,11 @@ impl MessageArchive {
 
     /// Queues a write. Errors are only logged: losing a write only loses
     /// what the archive could show.
-    fn write(&self, what: &'static str, f: impl FnOnce(&mut Store) -> rusqlite::Result<()> + Send + 'static) {
+    fn write(
+        &self,
+        what: &'static str,
+        f: impl FnOnce(&mut Store) -> rusqlite::Result<()> + Send + 'static,
+    ) {
         if !self.is_enabled() {
             return;
         }
@@ -739,7 +750,10 @@ mod tests {
     #[test]
     fn fingerprints_ignore_what_is_not_an_edit() {
         // A live location that moves or changes its period is not edited.
-        assert_eq!(fingerprint(&live_location(60)), fingerprint(&live_location(900)));
+        assert_eq!(
+            fingerprint(&live_location(60)),
+            fingerprint(&live_location(900))
+        );
         assert_ne!(fingerprint(&text("hi")), fingerprint(&text("hi!")));
         assert_ne!(fingerprint(&text("hi")), fingerprint(&photo("hi")));
         assert!(fingerprint(&text("137")).ends_with("\n137"));
@@ -750,12 +764,18 @@ mod tests {
     fn edits_keep_the_previous_versions() {
         let day = i64::from(DAY);
         let mut store = store();
-        store.save_message(&chat_message(1, text("one")), day).unwrap();
+        store
+            .save_message(&chat_message(1, text("one")), day)
+            .unwrap();
         assert_eq!(texts(&store.versions(137, 1).unwrap()), ["one"]);
 
-        store.update_content(137, 1, &text("two"), day + 20).unwrap();
+        store
+            .update_content(137, 1, &text("two"), day + 20)
+            .unwrap();
         store.set_edit_date(137, 1, DAY + 25).unwrap();
-        store.update_content(137, 1, &text("three"), day + 30).unwrap();
+        store
+            .update_content(137, 1, &text("three"), day + 30)
+            .unwrap();
 
         let versions = store.versions(137, 1).unwrap();
         assert_eq!(texts(&versions), ["one", "two", "three"]);
@@ -765,7 +785,9 @@ mod tests {
         );
 
         // The same content again is not a new version.
-        store.update_content(137, 1, &text("three"), day + 40).unwrap();
+        store
+            .update_content(137, 1, &text("three"), day + 40)
+            .unwrap();
         assert_eq!(store.versions(137, 1).unwrap().len(), 3);
 
         // Messages that are not archived get no versions.
@@ -778,7 +800,9 @@ mod tests {
     #[test]
     fn edits_missed_while_offline_are_kept() {
         let mut store = store();
-        store.save_message(&chat_message(1, text("old")), 10).unwrap();
+        store
+            .save_message(&chat_message(1, text("old")), 10)
+            .unwrap();
 
         let mut edited = chat_message(1, text("new"));
         edited.edit_date = DAY + 60;
@@ -821,7 +845,9 @@ mod tests {
     #[test]
     fn forgotten_messages_are_gone_with_their_versions() {
         let mut store = store();
-        store.save_message(&chat_message(1, text("one")), 10).unwrap();
+        store
+            .save_message(&chat_message(1, text("one")), 10)
+            .unwrap();
         store.update_content(137, 1, &text("two"), 20).unwrap();
         store.mark_deleted(137, &[1], 30).unwrap();
 
@@ -834,11 +860,21 @@ mod tests {
     #[test]
     fn pruning_keeps_what_was_seen_or_deleted_recently() {
         let mut store = store();
-        store.save_message(&chat_message(1, text("old")), 10).unwrap();
-        store.update_content(137, 1, &text("older edit"), 11).unwrap();
-        store.save_message(&chat_message(2, text("seen")), 10).unwrap();
-        store.save_message(&chat_message(2, text("seen")), 100).unwrap();
-        store.save_message(&chat_message(3, text("deleted")), 10).unwrap();
+        store
+            .save_message(&chat_message(1, text("old")), 10)
+            .unwrap();
+        store
+            .update_content(137, 1, &text("older edit"), 11)
+            .unwrap();
+        store
+            .save_message(&chat_message(2, text("seen")), 10)
+            .unwrap();
+        store
+            .save_message(&chat_message(2, text("seen")), 100)
+            .unwrap();
+        store
+            .save_message(&chat_message(3, text("deleted")), 10)
+            .unwrap();
         store.mark_deleted(137, &[3], 100).unwrap();
 
         store.prune(50).unwrap();
@@ -853,7 +889,9 @@ mod tests {
     #[test]
     fn clearing_removes_everything() {
         let mut store = store();
-        store.save_message(&chat_message(1, text("one")), 10).unwrap();
+        store
+            .save_message(&chat_message(1, text("one")), 10)
+            .unwrap();
         store.update_content(137, 1, &text("two"), 20).unwrap();
         store.mark_deleted(137, &[1], 30).unwrap();
         store.clear().unwrap();
@@ -872,7 +910,9 @@ mod tests {
         let path = dir.path().join("archive").join("message-archive.sqlite");
         {
             let mut store = Store::open(&path).unwrap();
-            store.save_message(&chat_message(1, text("one")), 10).unwrap();
+            store
+                .save_message(&chat_message(1, text("one")), 10)
+                .unwrap();
             store.mark_deleted(137, &[1], 20).unwrap();
         }
         let store = Store::open(&path).unwrap();
@@ -910,7 +950,9 @@ mod tests {
 
             archive.save_message(chat_message(1, text("ignored")));
             archive.mark_deleted(137, vec![1]);
-            assert!(context.block_on(archive.deleted_messages(137, 0, 10)).is_empty());
+            assert!(context
+                .block_on(archive.deleted_messages(137, 0, 10))
+                .is_empty());
 
             archive.set_enabled(true);
             archive.save_message(chat_message(1, text("one")));
@@ -918,7 +960,10 @@ mod tests {
             archive.mark_deleted(137, vec![1]);
             let deleted = context.block_on(archive.deleted_messages(137, 0, 10));
             assert_eq!(deleted.len(), 1);
-            assert_eq!(texts(&context.block_on(archive.versions(137, 1))), ["one", "two"]);
+            assert_eq!(
+                texts(&context.block_on(archive.versions(137, 1))),
+                ["one", "two"]
+            );
 
             archive.forget(137, vec![1]);
             assert!(context.block_on(archive.versions(137, 1)).is_empty());

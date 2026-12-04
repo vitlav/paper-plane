@@ -201,8 +201,7 @@ impl Window {
                         }
                     },
                     move |id| {
-                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application())
-                        {
+                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application()) {
                             app.withdraw_notification(id);
                         }
                     },
@@ -546,7 +545,10 @@ pub(crate) fn gtk_check() {
 
         // Long posts are cut to their first paragraph.
         assert_eq!(notification_excerpt("hi"), "hi");
-        assert_eq!(notification_excerpt("\n first \n\n second\nthird"), "first…");
+        assert_eq!(
+            notification_excerpt("\n first \n\n second\nthird"),
+            "first…"
+        );
         let long = "word ".repeat(137);
         let excerpt = notification_excerpt(&long);
         assert!(excerpt.ends_with("word…"), "{excerpt}");
