@@ -155,9 +155,13 @@ mod imp {
             klass.install_action("chat-history.scroll-down", None, move |widget, _, _| {
                 widget.handle_scroll_down();
             });
-            klass.install_action("chat-history.scroll-to-mention", None, move |widget, _, _| {
-                widget.scroll_to_mention();
-            });
+            klass.install_action(
+                "chat-history.scroll-to-mention",
+                None,
+                move |widget, _, _| {
+                    widget.scroll_to_mention();
+                },
+            );
             klass.install_action(
                 "chat-history.reply",
                 Some(glib::VariantTy::INT64),
@@ -1131,10 +1135,13 @@ impl ChatHistory {
     /// whether with their names, if they are shown.
     pub(crate) fn topics_bar(&self) -> Option<(&'static str, bool)> {
         let imp = self.imp();
-        [("left", &*imp.side_topics_bar), ("top", &*imp.top_topics_bar)]
-            .into_iter()
-            .find(|(_, bar)| bar.is_visible())
-            .map(|(position, bar)| (position, bar.show_names()))
+        [
+            ("left", &*imp.side_topics_bar),
+            ("top", &*imp.top_topics_bar),
+        ]
+        .into_iter()
+        .find(|(_, bar)| bar.is_visible())
+        .map(|(position, bar)| (position, bar.show_names()))
     }
 
     fn replace_topic(&self, topic: Option<&model::ForumTopic>) {
@@ -1624,7 +1631,9 @@ impl ChatHistory {
         // The mention button keeps its distance from the bottom when the
         // scroll-down button below it is hidden.
         if sticky {
-            self.imp().scroll_down_revealer.add_css_class("scroll-down-hidden");
+            self.imp()
+                .scroll_down_revealer
+                .add_css_class("scroll-down-hidden");
         } else {
             self.imp()
                 .scroll_down_revealer

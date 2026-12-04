@@ -151,6 +151,16 @@ impl ChatList {
                 else {
                     return;
                 };
+
+                // `loadChats` only paginates server-backed chat lists. Seed the
+                // model from TDLib's local database first so an offline startup
+                // can still show chats already known on this device.
+                if let Err(err) =
+                    tdlib::functions::get_chats(Some(obj.list_type().0), 200, client_id).await
+                {
+                    log::warn!("Received an error for GetChats: {}", err.code);
+                }
+
                 let result =
                     tdlib::functions::load_chats(Some(obj.list_type().0), 20, client_id).await;
 

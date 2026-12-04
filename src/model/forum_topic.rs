@@ -316,12 +316,24 @@ impl ForumTopicList {
         let (offset_date, offset_message_id, offset_topic_id) = imp.next_offset.get();
 
         imp.is_loading.set(true);
+        #[cfg(tdlib_1_8_71)]
         let result = tdlib::functions::get_forum_topics(
             chat.id(),
             String::new(),
             0,
             false,
             false,
+            offset_date,
+            offset_message_id,
+            offset_topic_id,
+            PAGE_SIZE,
+            client_id,
+        )
+        .await;
+        #[cfg(not(tdlib_1_8_71))]
+        let result = tdlib::functions::get_forum_topics(
+            chat.id(),
+            String::new(),
             offset_date,
             offset_message_id,
             offset_topic_id,
