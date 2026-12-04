@@ -34,6 +34,7 @@ mod imp {
         #[property(get)]
         pub(super) status: RefCell<model::BoxedUserStatus>,
         /// The menu button of a bot that opens a Mini App, from its full info.
+        #[cfg(feature = "mini-apps")]
         #[property(get, nullable)]
         pub(super) bot_menu_button: RefCell<Option<model::BoxedBotMenuButton>>,
         /// The commands of a bot, from its full info.
@@ -188,11 +189,13 @@ impl User {
             .map(|info| info.commands.clone())
             .unwrap_or_default();
         self.set_bot_commands(model::BoxedBotCommands(commands));
+        #[cfg(feature = "mini-apps")]
         let menu_button = full_info
             .bot_info
             .and_then(|info| info.menu_button)
             .filter(|button| !button.url.is_empty())
             .map(model::BoxedBotMenuButton);
+        #[cfg(feature = "mini-apps")]
         self.set_bot_menu_button(menu_button);
     }
 
@@ -208,6 +211,7 @@ impl User {
         self.set_bot_commands(model::BoxedBotCommands(commands));
     }
 
+    #[cfg(feature = "mini-apps")]
     fn set_bot_menu_button(&self, menu_button: Option<model::BoxedBotMenuButton>) {
         if *self.imp().bot_menu_button.borrow() != menu_button {
             self.imp().bot_menu_button.replace(menu_button);
@@ -215,7 +219,7 @@ impl User {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "mini-apps"))]
     pub(crate) fn set_bot_menu_button_for_test(&self, button: Option<tdlib::types::BotMenuButton>) {
         self.set_bot_menu_button(button.map(model::BoxedBotMenuButton));
     }

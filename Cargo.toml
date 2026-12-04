@@ -12,7 +12,7 @@ tdjson = "1.8.65"
 [features]
 # A plain `cargo build` makes a self-contained binary; Meson picks the
 # features with --no-default-features (see meson_options.txt).
-default = ["download-tdlib", "tlottie-bundled"]
+default = ["download-tdlib", "tlottie-bundled", "mini-apps"]
 # Fetch a prebuilt TDLib binary at build time (requires network).
 download-tdlib = ["tdlib/download-tdlib"]
 # Locate TDLib through pkg-config (offline, requires a system-installed TDLib).
@@ -26,6 +26,7 @@ static-tdlib = ["tdlib/static"]
 tlottie = ["rlt/backend-tlottie"]
 # Render stickers with tlottie built into the binary (from its git repository).
 tlottie-bundled = ["rlt/backend-tlottie-bundled"]
+mini-apps = ["dep:webkit"]
 
 [dependencies]
 adw = { version = "0.9", package = "libadwaita", features = ["v1_8"] }
@@ -55,7 +56,7 @@ shumate = { version = "0.8", package = "libshumate" }
 tdlib = { version = "1.5", package = "tdlib-rs", default-features = false }
 temp-dir = "0.2"
 thiserror = "2"
-webkit = { version = "0.6", package = "webkit6" }
+webkit = { version = "0.6", package = "webkit6", optional = true }
 
 [build-dependencies]
 # Only the build module, which the build script calls: without the API and

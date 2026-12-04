@@ -113,6 +113,8 @@ def _():
     app = manifest()["modules"][-1]
     if "-Dsticker-renderer=bundled" not in app.get("config-opts", []):
         return "the app is not built with -Dsticker-renderer=bundled"
+    if "-Dmini-apps=enabled" not in app.get("config-opts", []):
+        return "the Flatpak does not explicitly enable Mini Apps"
 
 
 @check("the release Flatpak is the Devel one with the default profile")

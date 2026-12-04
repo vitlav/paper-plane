@@ -64,11 +64,15 @@ else
 endif
 cargo_features = [
   '--no-default-features',
-  '--features', tdlib_feature + ',' + renderer_feature,
+  '--features', tdlib_feature + ',' + renderer_feature + (mini_apps_enabled ? ',mini-apps' : ''),
 ]
 cargo_options += cargo_features
 
-cargo_env = [ 'CARGO_HOME=' + meson.project_build_root() / 'cargo-home' ]
+cargo_home = run_command('printenv', 'CARGO_HOME', check: false).stdout().strip()
+if cargo_home == ''
+  cargo_home = meson.project_build_root() / 'cargo-home'
+endif
+cargo_env = [ 'CARGO_HOME=' + cargo_home ]
 if get_option('tdlib-backend') == 'local-tdlib'
   cargo_env += [ 'LOCAL_TDLIB_PATH=' + local_tdlib_path ]
 endif
@@ -94,7 +98,6 @@ custom_target(
 
 cargo = find_program('cargo', required: true)
 cargo_target_dir = meson.project_build_root() / 'target'
-cargo_home = meson.project_build_root() / 'cargo-home'
 manifest_path = meson.project_source_root() / 'Cargo.toml'
 test (
   'clippy',

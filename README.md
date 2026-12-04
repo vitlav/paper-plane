@@ -174,6 +174,20 @@ The Flatpak build (`build-aux/app.drey.PaperPlane.Devel.json` for the Devel buil
 | `local-tdlib-path` | a prefix | where TDLib is installed (with `local-tdlib`) |
 | `tdlib-static` | `false`, `true` | link TDLib statically |
 | `sticker-renderer` | `system`, `bundled` | the system libtlottie or tlottie built into the binary |
+| `mini-apps` | `auto` (default), `enabled`, `disabled` | build Mini Apps when WebKitGTK 6.0 >= 2.44 is available; `enabled` requires WebKitGTK |
+
+With `-Dmini-apps=disabled`, Paper Plane builds without WebKitGTK. Bot commands
+continue to work; Mini App buttons and `t.me` links with `startapp` or
+`startattach` show “Mini Apps are not available in this build”. The plain Cargo
+build keeps Mini Apps enabled by default; use `--no-default-features` and add
+the `mini-apps` feature explicitly when selecting Cargo features yourself.
+| `mini-apps` | `auto` (default), `enabled`, `disabled` | build Mini Apps when WebKitGTK 6.0 >= 2.44 is available; `enabled` requires WebKitGTK |
+
+With `-Dmini-apps=disabled`, Paper Plane builds without WebKitGTK. Bot commands
+continue to work; Mini App buttons and `t.me` links with `startapp` or
+`startattach` show “Mini Apps are not available in this build”. The plain Cargo
+build keeps Mini Apps enabled by default; use `--no-default-features` and add
+the `mini-apps` feature explicitly when selecting Cargo features yourself.
 
 ## Contribution
 

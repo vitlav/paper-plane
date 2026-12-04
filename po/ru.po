@@ -20,6 +20,11 @@ msgstr ""
 "n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
 "X-Generator: Weblate 5.1-dev\n"
 
+#: src/ui/session/content/bot_keyboard.rs
+msgid "Mini Apps are not available in this build"
+msgstr "Мини-приложения недоступны в этой сборке"
+
+
 #: data/app.drey.PaperPlane.desktop.in.in:3
 #: data/app.drey.PaperPlane.metainfo.xml.in.in:7
 msgid "Paper Plane"

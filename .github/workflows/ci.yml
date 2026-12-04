@@ -125,7 +125,7 @@ jobs:
             blueprint-compiler gettext gettext-tools desktop-file-utils appstream pkg-config git xz ca-certificates \
             libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
             gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
-            libtdlib-devel libtlottie-devel \
+            libtdlib-devel libtlottie-devel libsqlite3-devel \
             xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu
       - uses: actions/checkout@v7
       - name: Allow git in the workspace
@@ -171,6 +171,47 @@ jobs:
             _artifacts
           if-no-files-found: ignore
 
+  # Ensure distributions can build and run the test suite without WebKitGTK.
+  system-no-mini-apps:
+    name: System libraries without Mini Apps
+    runs-on: ubuntu-latest
+    container:
+      image: alt:sisyphus
+    env:
+      PAPER_PLANE_REQUIRE_DISPLAY: "1"
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y \
+            meson rust rust-cargo clippy clang gcc python3 python3-module-yaml \
+            blueprint-compiler gettext gettext-tools desktop-file-utils appstream pkg-config git xz ca-certificates \
+            libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
+            gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
+            libtdlib-devel libtlottie-devel \
+            xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu
+      - uses: actions/checkout@v7
+      - name: Allow git in the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-system-no-mini-apps-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-system-no-mini-apps-
+      - name: Configure without Mini Apps
+        run: meson setup _build -Dprofile=development -Dprefix="$PWD/_inst" -Dmini-apps=disabled
+      - name: Build and install
+        run: |
+          meson install -C _build
+          glib-compile-schemas _inst/share/glib-2.0/schemas
+      - name: Meson tests
+        run: |
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
+            meson test -C _build --print-errorlogs --num-processes 1
+
   # The oldest supported stack: the GNOME libraries of ALT p11 (the minimums
   # of meson.build). p11 has no TDLib: if the repository has none, TDLib
   # (a newer one, as the schema of crates/tdlib-rs/tl wants) is built from
@@ -195,7 +236,7 @@ jobs:
             blueprint-compiler gettext gettext-tools desktop-file-utils appstream pkg-config git xz ca-certificates \
             libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
             gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
-            xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu gcc-c++ make cmake gperf libssl-devel zlib-devel
+            xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu gcc-c++ make cmake gperf libssl-devel zlib-devel libsqlite3-devel
       - uses: actions/checkout@v7
       - name: Allow git in the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -283,7 +324,7 @@ jobs:
             blueprint-compiler gettext gettext-tools desktop-file-utils pkg-config git xz ca-certificates \
             libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
             gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
-            libtdlib-devel libtlottie-devel \
+            libtdlib-devel libtlottie-devel libsqlite3-devel \
             xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu
       - uses: actions/checkout@v7
       - name: Allow git in the workspace

@@ -762,7 +762,11 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     app.action("auto-search", "'alice'")
     state = app.wait_for(
         "the search results",
-        lambda: (s := app.state()) and "#Global" in s.get("search-results", []) and s,
+        lambda: (s := app.state())
+        and {"#Global", "Alice News", "Alice Channel"}.issubset(
+            s.get("search-results", [])
+        )
+        and s,
     )
     results = state["search-results"]
     assert "Alice News" in results, results
@@ -1208,10 +1212,12 @@ def test_profile_shared_media_jumps_to_the_message(app):
         "the history anchored at the file",
         lambda: (r := history_ids(app, 1006)) and r[0]["history"][1] == "127" and 127 in r[1] and r,
     )
-    time.sleep(1)
+    state = app.wait_for(
+        "the file in view",
+        lambda: (s := app.state()) and "scroll" in s and not at_bottom(s) and s,
+    )
     app.screenshot("profile-phone-jumped")
     # The file is in view, not pushed out by the photos below it.
-    state = app.state()
     assert not at_bottom(state), f"the history is at the bottom: {state['scroll']}"
     app.quit()
     app.assert_all_requests_supported()

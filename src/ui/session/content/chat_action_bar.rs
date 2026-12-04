@@ -405,6 +405,7 @@ mod imp {
                 move |_, row| obj.activate_command_suggestion(row.index())
             ));
 
+            #[cfg(feature = "mini-apps")]
             self.bot_menu_button.connect_clicked(clone!(
                 #[weak]
                 obj,
@@ -1160,11 +1161,12 @@ impl ChatActionBar {
             has_keyboard && !(one_time && imp.used_keyboard_message_id.get() == message_id),
         );
 
-        imp.message_entry.set_placeholder_text(Some(&if placeholder.is_empty() {
-            gettext("Message")
-        } else {
-            placeholder
-        }));
+        imp.message_entry
+            .set_placeholder_text(Some(&if placeholder.is_empty() {
+                gettext("Message")
+            } else {
+                placeholder
+            }));
     }
 
     /// Follows the menu button of the bot of a private chat.
@@ -1184,24 +1186,26 @@ impl ChatActionBar {
             _ => None,
         });
         if let Some(bot) = bot {
-            let handlers = vec![
-                bot.connect_bot_menu_button_notify(clone!(
-                    #[weak(rename_to = obj)]
-                    self,
-                    move |_| obj.update_bot_menu_button()
-                )),
-                bot.connect_bot_commands_notify(clone!(
-                    #[weak(rename_to = obj)]
-                    self,
-                    move |bot| obj.set_bot_commands(
+            let mut handlers = Vec::new();
+            #[cfg(feature = "mini-apps")]
+            handlers.push(bot.connect_bot_menu_button_notify(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_| obj.update_bot_menu_button()
+            )));
+            handlers.push(bot.connect_bot_commands_notify(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |bot| {
+                    obj.set_bot_commands(
                         bot.bot_commands()
                             .0
                             .into_iter()
                             .map(|command| (bot.clone(), command))
-                            .collect()
+                            .collect(),
                     )
-                )),
-            ];
+                }
+            )));
             imp.menu_bot.replace(Some((bot.clone(), handlers)));
             self.set_bot_commands(
                 bot.bot_commands()
@@ -1228,9 +1232,11 @@ impl ChatActionBar {
                 futures::future::Either::Left(async move {
                     tdlib::functions::get_basic_group_full_info(id, client_id)
                         .await
-                        .map(|tdlib::enums::BasicGroupFullInfo::BasicGroupFullInfo(info)| {
-                            info.bot_commands
-                        })
+                        .map(
+                            |tdlib::enums::BasicGroupFullInfo::BasicGroupFullInfo(info)| {
+                                info.bot_commands
+                            },
+                        )
                 })
             }
             model::ChatType::Supergroup(group) if !group.is_channel() => {
@@ -1238,9 +1244,11 @@ impl ChatActionBar {
                 futures::future::Either::Right(async move {
                     tdlib::functions::get_supergroup_full_info(id, client_id)
                         .await
-                        .map(|tdlib::enums::SupergroupFullInfo::SupergroupFullInfo(info)| {
-                            info.bot_commands
-                        })
+                        .map(
+                            |tdlib::enums::SupergroupFullInfo::SupergroupFullInfo(info)| {
+                                info.bot_commands
+                            },
+                        )
                 })
             }
             _ => return,
@@ -1348,7 +1356,10 @@ impl ChatActionBar {
             return;
         };
         let private = matches!(chat.chat_type(), model::ChatType::Private(_));
-        let text = command_text(&command.command, (!private).then(|| bot.username()).as_deref());
+        let text = command_text(
+            &command.command,
+            (!private).then(|| bot.username()).as_deref(),
+        );
         utils::spawn(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -1358,40 +1369,52 @@ impl ChatActionBar {
 
     fn update_bot_menu_button(&self) {
         let imp = self.imp();
-        let menu_button = imp
-            .menu_bot
-            .borrow()
-            .as_ref()
-            .and_then(|(bot, _)| bot.bot_menu_button());
-        match menu_button {
-            Some(model::BoxedBotMenuButton(button)) => {
-                let text = if button.text.is_empty() {
-                    gettext("Menu")
-                } else {
-                    button.text
-                };
-                imp.bot_menu_label.set_label(&text);
-                imp.bot_menu_button.set_tooltip_text(Some(&text));
-                imp.bot_menu_button.set_visible(true);
+        #[cfg(feature = "mini-apps")]
+        {
+            let menu_button = imp
+                .menu_bot
+                .borrow()
+                .as_ref()
+                .and_then(|(bot, _)| bot.bot_menu_button());
+            match menu_button {
+                Some(model::BoxedBotMenuButton(button)) => {
+                    let text = if button.text.is_empty() {
+                        gettext("Menu")
+                    } else {
+                        button.text
+                    };
+                    imp.bot_menu_label.set_label(&text);
+                    imp.bot_menu_button.set_tooltip_text(Some(&text));
+                    imp.bot_menu_button.set_visible(true);
+                }
+                None => imp.bot_menu_button.set_visible(false),
             }
-            None => imp.bot_menu_button.set_visible(false),
+            // The Mini App of the menu button takes the place of the commands,
+            // as in Telegram; the commands can still be typed.
+            imp.bot_commands_button.set_visible(
+                !imp.bot_menu_button.is_visible() && !imp.bot_commands.borrow().is_empty(),
+            );
         }
-        // The Mini App of the menu button takes the place of the commands,
-        // as in Telegram; the commands can still be typed.
-        imp.bot_commands_button.set_visible(
-            !imp.bot_menu_button.is_visible() && !imp.bot_commands.borrow().is_empty(),
-        );
+        #[cfg(not(feature = "mini-apps"))]
+        {
+            imp.bot_menu_button.set_visible(false);
+            imp.bot_commands_button
+                .set_visible(!imp.bot_commands.borrow().is_empty());
+        }
     }
 
     /// Opens the Mini App of the menu button of the bot.
+    #[cfg(feature = "mini-apps")]
     fn open_bot_menu(&self) {
         let Some(chat) = self.chat() else {
             return;
         };
-        let Some((bot, model::BoxedBotMenuButton(button))) =
-            self.imp().menu_bot.borrow().as_ref().and_then(|(bot, _)| {
-                bot.bot_menu_button().map(|button| (bot.clone(), button))
-            })
+        let Some((bot, model::BoxedBotMenuButton(button))) = self
+            .imp()
+            .menu_bot
+            .borrow()
+            .as_ref()
+            .and_then(|(bot, _)| bot.bot_menu_button().map(|button| (bot.clone(), button)))
         else {
             return;
         };
@@ -1418,8 +1441,9 @@ impl ChatActionBar {
         match button.r#type {
             Text => {
                 let imp = self.imp();
-                if let Some(model::BoxedReplyMarkup(tdlib::enums::ReplyMarkup::ShowKeyboard(data))) =
-                    message.reply_markup()
+                if let Some(model::BoxedReplyMarkup(tdlib::enums::ReplyMarkup::ShowKeyboard(
+                    data,
+                ))) = message.reply_markup()
                 {
                     if data.one_time {
                         imp.used_keyboard_message_id.set(message.id());
@@ -1443,6 +1467,7 @@ impl ChatActionBar {
                     }
                 ));
             }
+            #[cfg(feature = "mini-apps")]
             WebApp(data) => match message.bot_user() {
                 Some(bot) => {
                     let launch = super::mini_app::Launch::Keyboard {
@@ -1458,6 +1483,8 @@ impl ChatActionBar {
                 }
                 None => bot_keyboard::show_unsupported(self),
             },
+            #[cfg(not(feature = "mini-apps"))]
+            WebApp(_) => bot_keyboard::show_mini_apps_unavailable(self),
             _ => bot_keyboard::show_unsupported(self),
         }
     }
@@ -1800,6 +1827,7 @@ pub(crate) fn gtk_check() {
             can_read_all_group_messages: false,
             has_main_web_app: false,
             has_topics: false,
+            #[cfg(tdlib_1_8_71)]
             has_topic_sidebar: false,
             allows_users_to_create_topics: false,
             can_manage_bots: false,
@@ -1818,34 +1846,37 @@ pub(crate) fn gtk_check() {
         let bot = session.try_user(1370).unwrap();
         let bot_chat = add_private_chat(&session, 1370, 1370, "Bot");
 
-        // Only bots that have one show it
-        assert!(!imp.bot_menu_button.is_visible());
         bar.set_property("chat", &bot_chat);
-        assert!(!imp.bot_menu_button.is_visible());
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: "Order 137".to_owned(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert!(imp.bot_menu_button.is_visible());
-        assert_eq!(imp.bot_menu_label.label(), "Order 137");
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: String::new(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert_eq!(imp.bot_menu_label.label(), gettext("Menu"));
+        #[cfg(feature = "mini-apps")]
+        {
+            // Only bots that have one show it
+            assert!(!imp.bot_menu_button.is_visible());
+            assert!(!imp.bot_menu_button.is_visible());
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: "Order 137".to_owned(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert!(imp.bot_menu_button.is_visible());
+            assert_eq!(imp.bot_menu_label.label(), "Order 137");
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: String::new(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert_eq!(imp.bot_menu_label.label(), gettext("Menu"));
 
-        // Another chat hides it, and no longer follows the bot
-        bar.set_property("chat", &without_draft);
-        assert!(!imp.bot_menu_button.is_visible());
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: "Again".to_owned(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert!(!imp.bot_menu_button.is_visible());
-        bar.set_property("chat", &bot_chat);
-        assert!(imp.bot_menu_button.is_visible());
-        bot.set_bot_menu_button_for_test(None);
-        assert!(!imp.bot_menu_button.is_visible());
+            // Another chat hides it, and no longer follows the bot
+            bar.set_property("chat", &without_draft);
+            assert!(!imp.bot_menu_button.is_visible());
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: "Again".to_owned(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert!(!imp.bot_menu_button.is_visible());
+            bar.set_property("chat", &bot_chat);
+            assert!(imp.bot_menu_button.is_visible());
+            bot.set_bot_menu_button_for_test(None);
+            assert!(!imp.bot_menu_button.is_visible());
+        }
 
         eprintln!("commands menu of bots in the composer");
         let command = |command: &str, description: &str| tdlib::types::BotCommand {
@@ -1869,15 +1900,18 @@ pub(crate) fn gtk_check() {
         assert_eq!(rows(&bar), 2);
         assert_eq!(imp.bot_commands.borrow()[1].1.command, "order");
 
-        // The Mini App of the menu button takes the place of the commands
-        bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
-            text: "Open".to_owned(),
-            url: "https://mini.app.test/menu".to_owned(),
-        }));
-        assert!(imp.bot_menu_button.is_visible());
-        assert!(!imp.bot_commands_button.is_visible());
-        bot.set_bot_menu_button_for_test(None);
-        assert!(imp.bot_commands_button.is_visible());
+        #[cfg(feature = "mini-apps")]
+        {
+            // The Mini App of the menu button takes the place of the commands
+            bot.set_bot_menu_button_for_test(Some(tdlib::types::BotMenuButton {
+                text: "Open".to_owned(),
+                url: "https://mini.app.test/menu".to_owned(),
+            }));
+            assert!(imp.bot_menu_button.is_visible());
+            assert!(!imp.bot_commands_button.is_visible());
+            bot.set_bot_menu_button_for_test(None);
+            assert!(imp.bot_commands_button.is_visible());
+        }
 
         // Another chat drops them
         bar.set_property("chat", &without_draft);
@@ -1944,11 +1978,10 @@ pub(crate) fn gtk_check() {
 
         // Choosing one sends it in place of the typed text
         bar.activate_command_suggestion(1);
-        assert!(
-            imp.message_entry
-                .formatted_text()
-                .is_none_or(|text| text.0.text.is_empty())
-        );
+        assert!(imp
+            .message_entry
+            .formatted_text()
+            .is_none_or(|text| text.0.text.is_empty()));
         assert!(suggestions(&bar).is_empty());
     });
 }
@@ -2020,6 +2053,10 @@ mod command_tests {
     fn commands_name_their_bot_in_groups() {
         assert_eq!(command_text("start", None), "/start");
         assert_eq!(command_text("start", Some("pizza_bot")), "/start@pizza_bot");
-        assert_eq!(command_text("start", Some("")), "/start", "a bot without a username");
+        assert_eq!(
+            command_text("start", Some("")),
+            "/start",
+            "a bot without a username"
+        );
     }
 }

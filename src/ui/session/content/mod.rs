@@ -1,6 +1,5 @@
 mod background;
 mod bot_keyboard;
-pub(crate) mod mini_app;
 mod chat_action_bar;
 mod chat_history;
 mod chat_history_row;
@@ -13,6 +12,8 @@ mod media_viewer;
 mod media_viewer_page;
 mod message_row;
 mod message_selection;
+#[cfg(feature = "mini-apps")]
+pub(crate) mod mini_app;
 mod send_media_window;
 
 use std::sync::OnceLock;
@@ -262,6 +263,7 @@ impl Content {
 pub(crate) fn gtk_checks() {
     message_row::gtk_checks();
     bot_keyboard::gtk_check();
+    #[cfg(feature = "mini-apps")]
     mini_app::gtk_check();
     chat_info_window::gtk_check();
     media_viewer_page::gtk_check();

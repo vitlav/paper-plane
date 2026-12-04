@@ -10,11 +10,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use adw::prelude::*;
 use gettextrs::gettext;
 use glib::clone;
 use gtk::gio;
 use gtk::glib;
-use adw::prelude::*;
 use gtk::subclass::prelude::*;
 
 use crate::i18n::gettext_f;
@@ -69,6 +69,11 @@ fn window_of(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Window> {
 }
 
 fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
+    #[cfg(not(feature = "mini-apps"))]
+    if is_mini_app_link(uri) {
+        show_mini_apps_unavailable(widget);
+        return;
+    }
     gtk::UriLauncher::new(uri).launch(
         window_of(widget).as_ref(),
         gio::Cancellable::NONE,
@@ -78,6 +83,31 @@ fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
             }
         },
     );
+}
+
+#[cfg(not(feature = "mini-apps"))]
+fn is_mini_app_link(uri: &str) -> bool {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.strip_prefix("www.").unwrap_or(authority);
+    if !matches!(
+        (scheme, host),
+        ("https", "t.me" | "telegram.me") | ("http", "t.me" | "telegram.me")
+    ) {
+        return false;
+    }
+    let query = rest
+        .split_once('?')
+        .map(|(_, query)| query)
+        .unwrap_or_default();
+    query.split(['&', '#']).any(|parameter| {
+        matches!(
+            parameter.split('=').next(),
+            Some("startapp" | "startattach")
+        )
+    })
 }
 
 /// Opens `url` after the user confirmed it.
@@ -98,6 +128,11 @@ pub(crate) async fn confirm_and_open_url(widget: &impl IsA<gtk::Widget>, url: &s
 
 pub(crate) fn show_unsupported(widget: &impl IsA<gtk::Widget>) {
     utils::show_toast(widget, gettext("This button is not supported yet"));
+}
+
+#[cfg(not(feature = "mini-apps"))]
+pub(crate) fn show_mini_apps_unavailable(widget: &impl IsA<gtk::Widget>) {
+    utils::show_toast(widget, gettext("Mini Apps are not available in this build"));
 }
 
 /// Shows the answer of a bot to a callback query: an alert or a toast.
@@ -305,6 +340,7 @@ impl InlineKeyboard {
                 self.clipboard().set_text(&data.text);
                 utils::show_toast(self, gettext("Copied to clipboard"));
             }
+            #[cfg(feature = "mini-apps")]
             WebApp(data) => match message.bot_user() {
                 Some(bot) => {
                     let launch = super::mini_app::Launch::Chat(message.chat_());
@@ -312,6 +348,8 @@ impl InlineKeyboard {
                 }
                 None => show_unsupported(self),
             },
+            #[cfg(not(feature = "mini-apps"))]
+            WebApp(_) => show_mini_apps_unavailable(self),
             CallbackWithPassword(_) | Buy => show_unsupported(self),
             // TDLib 1.8.71: a button that does nothing.
             Disabled => {}
@@ -372,9 +410,8 @@ impl InlineKeyboard {
                         "The website will receive your name, username and profile photo.",
                     ))
                     .build();
-                let write_access = gtk::CheckButton::with_label(&gettext(
-                    "Allow the bot to send me messages",
-                ));
+                let write_access =
+                    gtk::CheckButton::with_label(&gettext("Allow the bot to send me messages"));
                 if request.request_write_access {
                     dialog.set_extra_child(Some(&write_access));
                 }
@@ -389,18 +426,16 @@ impl InlineKeyboard {
 
                 match dialog.choose_future(Some(self)).await.as_str() {
                     "open" => launch_uri(self, &request.url),
-                    "log-in" => {
-                        match message.login_url(data.id, write_access.is_active()).await {
-                            Ok(url) => launch_uri(self, &url),
-                            Err(e) => {
-                                log::warn!("Error logging in with a button: {e:?}");
-                                utils::show_toast(
-                                    self,
-                                    gettext_f("Failed to log in: {error}", &[("error", &e.message)]),
-                                );
-                            }
+                    "log-in" => match message.login_url(data.id, write_access.is_active()).await {
+                        Ok(url) => launch_uri(self, &url),
+                        Err(e) => {
+                            log::warn!("Error logging in with a button: {e:?}");
+                            utils::show_toast(
+                                self,
+                                gettext_f("Failed to log in: {error}", &[("error", &e.message)]),
+                            );
                         }
-                    }
+                    },
                     _ => {}
                 }
             }
@@ -518,13 +553,28 @@ mod tests {
         assert_eq!(style_class(&Success), Some("success"));
         assert_eq!(style_class(&Link), Some("flat"));
     }
+
+    #[cfg(not(feature = "mini-apps"))]
+    #[test]
+    fn mini_app_links_need_the_feature() {
+        assert!(is_mini_app_link("https://t.me/example?startapp=game"));
+        assert!(is_mini_app_link(
+            "https://www.telegram.me/example?startattach=data"
+        ));
+        assert!(!is_mini_app_link("https://t.me/example?start=chat"));
+        assert!(!is_mini_app_link("https://example.com/?startapp=game"));
+        assert!(!is_mini_app_link(
+            "https://t.me/example?start=chat&other=startapp"
+        ));
+    }
 }
 
 /// Checks of the bot keyboards that need GTK, see `ui::tests`.
 #[cfg(test)]
 pub(crate) fn gtk_check() {
-    use crate::model::test_support::*;
     use tdlib::enums::InlineKeyboardButtonType as Kind;
+
+    use crate::model::test_support::*;
 
     eprintln!("inline keyboards of bot messages");
 
@@ -647,7 +697,10 @@ pub(crate) fn gtk_check() {
         // In the history the keyboard sits below the content of its message.
         let row = ui::MessageRow::new(with_keyboard.upcast_ref());
         let column = row.last_child().unwrap();
-        let in_row = column.last_child().and_downcast::<InlineKeyboard>().unwrap();
+        let in_row = column
+            .last_child()
+            .and_downcast::<InlineKeyboard>()
+            .unwrap();
         assert!(in_row.is_visible());
         assert!(column.first_child().unwrap().is::<ui::MessageText>());
         let row = ui::MessageRow::new(plain.upcast_ref());

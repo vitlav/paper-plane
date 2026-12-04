@@ -91,6 +91,8 @@
                 "-Dtdlib-backend=local-tdlib",
                 "-Dlocal-tdlib-path=/app",
                 "-Dsticker-renderer=bundled",
+                "-Dmini-apps=enabled",
+                "-Dmini-apps=enabled",
                 "--libdir=lib"
             ],
             "sources": [

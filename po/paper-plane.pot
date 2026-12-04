@@ -1347,3 +1347,7 @@ msgstr ""
 #: src/ui/session/switcher.blp:41
 msgid "New Session"
 msgstr ""
+
+#: src/ui/session/content/bot_keyboard.rs
+msgid "Mini Apps are not available in this build"
+msgstr ""

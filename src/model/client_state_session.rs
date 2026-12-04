@@ -2,7 +2,9 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+#[cfg(feature = "mini-apps")]
 use std::collections::HashSet;
+#[cfg(feature = "mini-apps")]
 use std::path::PathBuf;
 
 use glib::clone;
@@ -57,6 +59,7 @@ mod imp {
         pub(super) archive_settings: OnceCell<gtk::gio::Settings>,
         /// The bots whose Mini Apps open without the warning about third
         /// parties (`updateTrustedMiniAppBots`).
+        #[cfg(feature = "mini-apps")]
         pub(super) trusted_mini_app_bots: RefCell<HashSet<i64>>,
     }
 
@@ -167,42 +170,44 @@ impl ClientStateSession {
     /// tests) it is disabled and only lives in memory.
     pub(crate) fn message_archive(&self) -> model::MessageArchive {
         let imp = self.imp();
-        imp.message_archive.get_or_init(|| {
-            let settings = gtk::gio::SettingsSchemaSource::default()
-                .and_then(|source| source.lookup(crate::config::APP_ID, true))
-                .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
+        imp.message_archive
+            .get_or_init(|| {
+                let settings = gtk::gio::SettingsSchemaSource::default()
+                    .and_then(|source| source.lookup(crate::config::APP_ID, true))
+                    .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
 
-            let archive = match &settings {
-                Some(_) if !cfg!(test) => model::MessageArchive::open(
-                    utils::data_dir()
-                        .join(self.client_().database_info().0.directory_base_name)
-                        .join("message-archive.sqlite"),
-                ),
-                _ => model::MessageArchive::in_memory(),
-            };
-
-            if let Some(settings) = settings {
-                archive.set_enabled(settings.boolean("keep-deleted-messages"));
-                archive.prune(settings.uint("message-archive-retention-days"));
-                settings.connect_changed(
-                    Some("keep-deleted-messages"),
-                    clone!(
-                        #[weak(rename_to = obj)]
-                        self,
-                        move |settings, key| {
-                            obj.message_archive().set_enabled(settings.boolean(key));
-                        }
+                let archive = match &settings {
+                    Some(_) if !cfg!(test) => model::MessageArchive::open(
+                        utils::data_dir()
+                            .join(self.client_().database_info().0.directory_base_name)
+                            .join("message-archive.sqlite"),
                     ),
-                );
-                let _ = imp.archive_settings.set(settings);
-            }
+                    _ => model::MessageArchive::in_memory(),
+                };
 
-            archive
-        })
-        .clone()
+                if let Some(settings) = settings {
+                    archive.set_enabled(settings.boolean("keep-deleted-messages"));
+                    archive.prune(settings.uint("message-archive-retention-days"));
+                    settings.connect_changed(
+                        Some("keep-deleted-messages"),
+                        clone!(
+                            #[weak(rename_to = obj)]
+                            self,
+                            move |settings, key| {
+                                obj.message_archive().set_enabled(settings.boolean(key));
+                            }
+                        ),
+                    );
+                    let _ = imp.archive_settings.set(settings);
+                }
+
+                archive
+            })
+            .clone()
     }
 
     /// Whether Telegram vouches for the Mini Apps of the bot.
+    #[cfg(feature = "mini-apps")]
     pub(crate) fn is_trusted_mini_app_bot(&self, bot_user_id: UserId) -> bool {
         self.imp()
             .trusted_mini_app_bots
@@ -213,6 +218,7 @@ impl ClientStateSession {
     /// The directory of the data the Mini Apps of a bot keep (cookies, local
     /// storage, cache). It is in the database directory of the session, so
     /// logging out removes it.
+    #[cfg(feature = "mini-apps")]
     pub(crate) fn mini_app_dir(&self, bot_user_id: UserId) -> PathBuf {
         utils::data_dir()
             .join(&self.client_().database_info().0.directory_base_name)
@@ -541,6 +547,7 @@ impl ClientStateSession {
                     chat.handle_update(update)
                 }
             }
+            #[cfg(feature = "mini-apps")]
             TrustedMiniAppBots(data) => {
                 self.imp()
                     .trusted_mini_app_bots
