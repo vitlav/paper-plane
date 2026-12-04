@@ -319,6 +319,114 @@ def test_chat_list_open_and_send(app):
     app.assert_all_requests_supported()
 
 
+def composer(app):
+    """The state of the composer: whether it has the focus, the heights of
+    the whole field, of its scrolled part and of the text, the scroll
+    position, range and page, the top and height of the cursor in the scrolled
+    part, and the items of its open menu."""
+    fields = app.state().get("composer")
+    if not fields:
+        return None
+    focus, height, scrolled, text, value, upper, page, cursor_top, cursor_height, menu = fields
+    return {
+        "focus": focus == "true", "height": int(height), "scrolled": int(scrolled),
+        "text": int(text), "value": float(value), "upper": float(upper), "page": float(page),
+        "cursor-top": float(cursor_top), "cursor-height": int(cursor_height),
+        "menu": menu.split(",") if menu else [],
+    }
+
+
+def type_into_composer(app, text):
+    escaped = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
+    app.action("auto-composer-text", f"'{escaped}'")
+
+
+def test_composer_grows_with_the_text(app):
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
+    app.open_chat(1002)
+    app.wait_for("Bob's chat", lambda: app.state().get("open-chat", [None])[0] == "1002")
+
+    # The cursor is in the composer of an opened chat.
+    app.wait_for("the focus in the composer", lambda: (c := composer(app)) and c["focus"])
+
+    # Each new line grows the field by a line, the text filling it from the
+    # top edge to the bottom one, until the field is at its highest; the
+    # text is then scrolled to keep the cursor in sight.
+    previous = composer(app)
+    for line in range(1, 16):
+        type_into_composer(app, f"\nline {line}")
+        app.wait_for(
+            f"the composer with {line + 1} lines",
+            lambda: (c := composer(app)) and c["upper"] > previous["upper"],
+        )
+        time.sleep(0.3)  # The field grows on the next frame.
+        c = composer(app)
+        assert c["upper"] == previous["upper"] + c["cursor-height"], (
+            f"line {line}: the text did not grow by a line: {previous} -> {c}"
+        )
+        at_highest = c["upper"] > c["scrolled"]
+        if not at_highest:
+            assert c["value"] == 0, f"line {line}: the text is scrolled under the top edge: {c}"
+            assert c["scrolled"] == c["upper"], f"line {line}: the field does not fit the text: {c}"
+        else:
+            assert c["scrolled"] == 200, f"line {line}: {c}"
+            # Up to the last line, as GTK does without its bottom margin.
+            end = c["upper"] - c["scrolled"]
+            assert end - 6 <= c["value"] <= end, (
+                f"line {line}: the text is not scrolled to its end: {c}"
+            )
+        # The cursor, at the end of the text, is in sight.
+        assert 0 <= c["cursor-top"] <= c["scrolled"] - c["cursor-height"], f"line {line}: {c}"
+        previous = c
+    assert previous["upper"] > previous["scrolled"], f"the field never got to its highest: {previous}"
+    app.screenshot("composer-full")
+
+    # A long paragraph wraps into lines the same way. In another chat, whose
+    # composer has the cursor as well.
+    app.open_chat(1001)
+    app.wait_for(
+        "the empty composer of Alice's chat",
+        lambda: app.state().get("open-chat", [None])[0] == "1001"
+        and (c := composer(app)) and c["focus"] and c["upper"] < 30,
+    )
+    grown = 0
+    previous = composer(app)
+    for word in range(1, 160):
+        type_into_composer(app, f"word{word} ")
+        if word % 8:
+            continue
+        time.sleep(0.3)
+        c = composer(app)
+        if c["upper"] > previous["upper"]:
+            grown += 1
+        if c["upper"] <= 200:
+            assert c["value"] == 0, f"word {word}: the text is scrolled under the top edge: {c}"
+            assert c["scrolled"] == max(c["upper"], previous["scrolled"]), (
+                f"word {word}: the field does not fit the text: {c}"
+            )
+        assert 0 <= c["cursor-top"] <= c["scrolled"] - c["cursor-height"], f"word {word}: {c}"
+        previous = c
+    assert grown >= 10, f"the paragraph did not wrap into lines: {previous}"
+    app.screenshot("composer-paragraph")
+
+
+def test_composer_menu_on_long_press(app):
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
+    app.open_chat(1002)
+    app.wait_for("the focus in the composer", lambda: (c := composer(app)) and c["focus"])
+    type_into_composer(app, "Hello")
+
+    # A long press opens the menu of the text, with paste and emoji, as a
+    # right click does.
+    app.action("auto-composer-menu")
+    c = app.wait_for("the menu of the composer", lambda: (c := composer(app)) and c["menu"] and c)
+    for item in ("Paste", "Insert Emoji"):
+        assert item in c["menu"], f"no {item} in the menu: {c['menu']}"
+    app.screenshot("composer-menu")
+
+
 def test_login_with_phone_number(app):
     app.wait_for("the application on the bus", app._registered)
     app.wait_for(
@@ -1467,6 +1575,8 @@ def test_auto_delete_notice_above_the_composer(app):
 
 TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
+    ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
+    ("composer-menu-on-long-press", "two-chats.json", test_composer_menu_on_long_press),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
     ("survives-failing-view-messages", "view-messages-fails.json", test_survives_failing_view_messages),
     ("survives-failing-open-and-close-chat", "open-chat-fails.json", test_survives_failing_open_and_close_chat),

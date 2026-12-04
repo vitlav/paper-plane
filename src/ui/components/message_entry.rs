@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use glib::clone;
 use glib::subclass::Signal;
 use gtk::gdk;
+use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -25,6 +26,10 @@ mod imp {
         pub(super) placeholder: TemplateChild<gtk::Inscription>,
         #[template_child]
         pub(super) emoji_button: TemplateChild<gtk::Image>,
+        #[template_child]
+        pub(super) click_gesture: TemplateChild<gtk::GestureClick>,
+        #[template_child]
+        pub(super) scrolled_window: TemplateChild<gtk::ScrolledWindow>,
         #[template_child]
         pub(super) text_view: TemplateChild<gtk::TextView>,
     }
@@ -141,11 +146,28 @@ mod imp {
             ));
             self.emoji_button.add_controller(press);
 
+            // A long press, on a touchscreen, opens the menu of the text
+            // (paste, emoji...) where it was pressed, as a right click does.
+            let long_press = gtk::GestureLongPress::builder().touch_only(true).build();
+            long_press.connect_pressed(clone!(
+                #[weak]
+                obj,
+                move |gesture, x, y| {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    obj.show_menu_at(x, y);
+                }
+            ));
+            // The click gesture claims the presses, which would deny a gesture
+            // of its own: in one group, they share the claim.
+            self.text_view.add_controller(long_press.clone());
+            long_press.group_with(&*self.click_gesture);
+
             self.text_view.buffer().connect_changed(clone!(
                 #[weak]
                 obj,
                 move |_| {
                     obj.text_buffer_changed();
+                    obj.resync_scroll();
                 }
             ));
 
@@ -213,6 +235,30 @@ impl MessageEntry {
         self.notify("formatted-text");
     }
 
+    /// Keeps the scroll of the text in step with the height of the field.
+    ///
+    /// A new line scrolls the text to the cursor, with an animation, before
+    /// the field grows to show the line; GTK does not update the scroll range
+    /// of a text view resized during such an animation, so the text kept the
+    /// scroll and hid under the top edge above an empty strip. For a few
+    /// frames, a stale range is updated by allocating the text view again.
+    fn resync_scroll(&self) {
+        let imp = self.imp();
+        let frames = std::cell::Cell::new(0);
+        imp.text_view.add_tick_callback(move |text_view, _| {
+            frames.set(frames.get() + 1);
+            let page = text_view.vadjustment().map_or(0.0, |adj| adj.page_size());
+            if is_scroll_range_stale(page, text_view.height()) {
+                text_view.queue_allocate();
+            }
+            if frames.get() < RESYNC_FRAMES {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
     /// Insert text inside the message entry at the cursor position,
     /// deleting eventual selected text
     pub(crate) fn insert_at_cursor(&self, text: &str) {
@@ -221,6 +267,82 @@ impl MessageEntry {
         buffer.delete_selection(true, true);
         buffer.insert_at_cursor(text);
         buffer.end_user_action();
+    }
+
+    /// Opens the menu of the text (paste, emoji...) with the cursor at the
+    /// point `x`, `y` of the text view.
+    fn show_menu_at(&self, x: f64, y: f64) {
+        let text_view = &*self.imp().text_view;
+        text_view.grab_focus();
+        let (bx, by) =
+            text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        if let Some(iter) = text_view.iter_at_location(bx, by) {
+            // A press in the selection keeps it, to copy or cut it.
+            let buffer = text_view.buffer();
+            let in_selection = buffer
+                .selection_bounds()
+                .is_some_and(|(start, end)| iter.in_range(&start, &end));
+            if !in_selection {
+                buffer.place_cursor(&iter);
+            }
+        }
+        if let Err(e) = text_view.activate_action("menu.popup", None) {
+            log::warn!("Failed to open the menu of the composer: {e}");
+        }
+    }
+
+    /// Types `text` at the cursor as the keyboard does, for the automation.
+    pub(crate) fn auto_type(&self, text: &str) {
+        let text_view = &*self.imp().text_view;
+        text_view.grab_focus();
+        text_view.emit_insert_at_cursor(text);
+        // The keyboard scrolls the text to the cursor, see
+        // gtk_text_view_commit_text.
+        text_view.scroll_mark_onscreen(&text_view.buffer().get_insert());
+    }
+
+    /// The long press of `show_menu_at` in the middle of the text, for the
+    /// automation.
+    pub(crate) fn long_press_at_middle(&self) {
+        let text_view = &*self.imp().text_view;
+        self.show_menu_at(
+            text_view.width() as f64 / 2.0,
+            text_view.height() as f64 / 2.0,
+        );
+    }
+
+    /// The state of the composer for the automation: whether it has the
+    /// focus, the heights of the field and of the text, the scroll position,
+    /// the scroll range and page, where the cursor is shown, and the items of the open menu.
+    pub(crate) fn auto_state(&self) -> String {
+        let imp = self.imp();
+        let text_view = &*imp.text_view;
+        let adj = imp.scrolled_window.vadjustment();
+        let buffer = text_view.buffer();
+        let cursor = text_view.iter_location(&buffer.iter_at_mark(&buffer.get_insert()));
+        let (_, cursor_y) =
+            text_view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, cursor.y());
+        // The cursor, in the coordinates of the visible part of the text.
+        let cursor_top = cursor_y as f64;
+        let menu = std::iter::successors(text_view.first_child(), |w| w.next_sibling())
+            .filter_map(|w| w.downcast::<gtk::PopoverMenu>().ok())
+            .find(|menu| menu.is_visible())
+            .and_then(|menu| menu.menu_model())
+            .map(|model| menu_labels(&model).join(","))
+            .unwrap_or_default();
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            text_view.has_focus(),
+            self.height(),
+            imp.scrolled_window.height(),
+            text_view.height(),
+            adj.value(),
+            adj.upper(),
+            adj.page_size(),
+            cursor_top,
+            cursor.height(),
+            menu,
+        )
     }
 
     pub(crate) fn formatted_text(&self) -> Option<model::BoxedFormattedText> {
@@ -313,8 +435,48 @@ impl MessageEntry {
     }
 }
 
+/// How many frames after a change of the text the scroll range is checked:
+/// longer than the scroll animation of GTK.
+const RESYNC_FRAMES: u32 = 30;
+
+/// Whether the scroll range of a text view of height `height`, whose visible
+/// part is `page` high, is stale: the text view has no borders, so they are
+/// equal once it is up to date.
+fn is_scroll_range_stale(page: f64, height: i32) -> bool {
+    (page - height as f64).abs() >= 1.0
+}
+
+/// The labels of the items of `model` and of its sections, without the
+/// mnemonic underscores.
+fn menu_labels(model: &gio::MenuModel) -> Vec<String> {
+    let mut labels = Vec::new();
+    for i in 0..model.n_items() {
+        if let Some(label) = model
+            .item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, None)
+            .and_then(|v| v.get::<String>())
+        {
+            labels.push(label.replace('_', ""));
+        }
+        if let Some(section) = model.item_link(i, gio::MENU_LINK_SECTION) {
+            labels.extend(menu_labels(&section));
+        }
+    }
+    labels
+}
+
 impl Default for MessageEntry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scroll_range_is_stale_unless_it_is_the_height() {
+        assert!(is_scroll_range_stale(28.0, 44));
+        assert!(!is_scroll_range_stale(44.0, 44));
     }
 }

@@ -923,6 +923,15 @@ impl ChatHistory {
         self.imp().chat.upgrade()
     }
 
+    /// Puts the cursor into the composer, once the chat is shown.
+    pub(crate) fn focus_composer(&self) {
+        glib::idle_add_local_once(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move || obj.imp().chat_action_bar.focus_composer()
+        ));
+    }
+
     /// Opens or closes the chat in TDLib. While a chat is opened in TDLib,
     /// no notifications are created for it.
     pub(crate) fn set_chat_open(&self, open: bool) {
