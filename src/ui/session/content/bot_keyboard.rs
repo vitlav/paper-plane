@@ -10,11 +10,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use adw::prelude::*;
 use gettextrs::gettext;
 use glib::clone;
 use gtk::gio;
 use gtk::glib;
-use adw::prelude::*;
 use gtk::subclass::prelude::*;
 
 use crate::i18n::gettext_f;
@@ -270,7 +270,7 @@ impl InlineKeyboard {
         };
 
         match kind {
-            Url(data) => confirm_and_open_url(self, &data.url).await,
+            Url(data) => super::telegram_link::open_url(self, &data.url).await,
             LoginUrl(data) => self.log_in(&message, data).await,
             Callback(data) => {
                 let payload = tdlib::enums::CallbackQueryPayload::Data(
@@ -372,9 +372,8 @@ impl InlineKeyboard {
                         "The website will receive your name, username and profile photo.",
                     ))
                     .build();
-                let write_access = gtk::CheckButton::with_label(&gettext(
-                    "Allow the bot to send me messages",
-                ));
+                let write_access =
+                    gtk::CheckButton::with_label(&gettext("Allow the bot to send me messages"));
                 if request.request_write_access {
                     dialog.set_extra_child(Some(&write_access));
                 }
@@ -389,18 +388,16 @@ impl InlineKeyboard {
 
                 match dialog.choose_future(Some(self)).await.as_str() {
                     "open" => launch_uri(self, &request.url),
-                    "log-in" => {
-                        match message.login_url(data.id, write_access.is_active()).await {
-                            Ok(url) => launch_uri(self, &url),
-                            Err(e) => {
-                                log::warn!("Error logging in with a button: {e:?}");
-                                utils::show_toast(
-                                    self,
-                                    gettext_f("Failed to log in: {error}", &[("error", &e.message)]),
-                                );
-                            }
+                    "log-in" => match message.login_url(data.id, write_access.is_active()).await {
+                        Ok(url) => launch_uri(self, &url),
+                        Err(e) => {
+                            log::warn!("Error logging in with a button: {e:?}");
+                            utils::show_toast(
+                                self,
+                                gettext_f("Failed to log in: {error}", &[("error", &e.message)]),
+                            );
                         }
-                    }
+                    },
                     _ => {}
                 }
             }
@@ -523,8 +520,9 @@ mod tests {
 /// Checks of the bot keyboards that need GTK, see `ui::tests`.
 #[cfg(test)]
 pub(crate) fn gtk_check() {
-    use crate::model::test_support::*;
     use tdlib::enums::InlineKeyboardButtonType as Kind;
+
+    use crate::model::test_support::*;
 
     eprintln!("inline keyboards of bot messages");
 
@@ -647,7 +645,10 @@ pub(crate) fn gtk_check() {
         // In the history the keyboard sits below the content of its message.
         let row = ui::MessageRow::new(with_keyboard.upcast_ref());
         let column = row.last_child().unwrap();
-        let in_row = column.last_child().and_downcast::<InlineKeyboard>().unwrap();
+        let in_row = column
+            .last_child()
+            .and_downcast::<InlineKeyboard>()
+            .unwrap();
         assert!(in_row.is_visible());
         assert!(column.first_child().unwrap().is::<ui::MessageText>());
         let row = ui::MessageRow::new(plain.upcast_ref());

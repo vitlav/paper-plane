@@ -2,6 +2,8 @@ target/
 build/
 _build/
 _analyze/
+_inst/
+_e2e/
 builddir/
 build-aux/app
 build-aux/.flatpak-builder/

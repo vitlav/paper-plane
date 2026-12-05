@@ -58,6 +58,8 @@ pub struct Engine {
     /// The messages of every chat, by id.
     messages: HashMap<i64, BTreeMap<i64, types::Message>>,
     next_sent_id: i64,
+    /// The id of the last group or channel the user created.
+    next_created_chat_id: i64,
     next_pending_id: i64,
     log: Option<std::fs::File>,
     /// The reactions of every message, by chat and message id.
@@ -67,6 +69,9 @@ pub struct Engine {
     /// The last read incoming message of every chat, which `viewMessages`
     /// moves forward.
     last_read: HashMap<i64, i64>,
+    /// The last read incoming message of the forum topics whose messages
+    /// were viewed, by chat and topic id.
+    topic_last_read: HashMap<(i64, i32), i64>,
 }
 
 /// The photo every downloaded file is, but stickers.
@@ -74,6 +79,9 @@ const PHOTO: &[u8] = include_bytes!("../data/photo.png");
 /// The animation of every animated emoji: a skin colored circle with a
 /// `fitz` table, as in the animated emoji of Telegram.
 const EMOJI: &[u8] = include_bytes!("../data/emoji.json");
+/// The video of every animation (GIF): two seconds of a bouncing ball in
+/// VP8, as small as a GIF of Telegram is large.
+const ANIMATION: &[u8] = include_bytes!("../data/animation.webm");
 
 impl Engine {
     pub fn new(scenario: Scenario, log: Option<std::fs::File>) -> Self {
@@ -89,6 +97,7 @@ impl Engine {
                 text: format!("Message {n}"),
                 ago: oldest_ago + 60 * (chat.filler - n + 1) as i32,
                 photo: false,
+                animation: false,
                 document: None,
                 voice: None,
                 topic: None,
@@ -135,6 +144,9 @@ impl Engine {
                         message.content = scenario::document_content(file_id, name, &m.text);
                     } else if let Some(duration) = m.voice {
                         message.content = scenario::voice_note_content(file_id, duration, &m.text);
+                    } else if m.animation {
+                        message.content =
+                            scenario::animation_content(file_id, ANIMATION.len() as i64, &m.text);
                     } else if m.animated_emoji {
                         message.content =
                             scenario::animated_emoji_content(file_id, EMOJI.len() as i64, &m.text);
@@ -169,10 +181,12 @@ impl Engine {
             outbox: VecDeque::new(),
             messages,
             next_sent_id: FIRST_SENT_MESSAGE_ID,
+            next_created_chat_id: 5000,
             next_pending_id: FIRST_PENDING_MESSAGE_ID,
             log,
             reactions,
             last_read: HashMap::new(),
+            topic_last_read: HashMap::new(),
             files_dir: std::env::var_os("FAKE_TDJSON_FILES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -281,6 +295,24 @@ impl Engine {
         }
     }
 
+    /// Puts a chat the user created on top of the main chat list, as
+    /// TDLib does in an update after its `updateNewChat`.
+    fn created_chat_on_top(&mut self, client_id: i32, chat_id: i64) {
+        self.update(
+            client_id,
+            enums::Update::ChatPosition(types::UpdateChatPosition {
+                chat_id,
+                position: scenario::main_position(i64::MAX / 2 + chat_id.abs()),
+            }),
+        );
+    }
+
+    /// The id of the next group or channel the user creates.
+    fn next_created_chat_id(&mut self) -> i64 {
+        self.next_created_chat_id += 1;
+        self.next_created_chat_id
+    }
+
     fn ok(&mut self, client_id: i32, extra: Option<&Value>) {
         self.emit(client_id, json!({ "@type": "ok" }), extra);
     }
@@ -296,6 +328,28 @@ impl Engine {
         );
     }
 
+    /// The emoji of the icon of the topic `topic_id` of any forum.
+    fn topic_icon(&self, topic_id: i32) -> Option<&str> {
+        self.scenario
+            .chats
+            .iter()
+            .filter_map(|chat| chat.forum.as_ref())
+            .flat_map(|forum| &forum.topics)
+            .find(|topic| topic.id == topic_id)
+            .and_then(|topic| topic.icon.as_deref())
+    }
+
+    /// The messages of a forum topic that mention the user and were not seen.
+    fn topic_unread_mention_count(&self, chat_id: i64, topic_id: i32) -> i32 {
+        let topic = scenario::message_topic(topic_id);
+        self.messages.get(&chat_id).map_or(0, |messages| {
+            messages
+                .values()
+                .filter(|m| m.contains_unread_mention && m.topic_id == topic)
+                .count()
+        }) as i32
+    }
+
     /// The messages of a chat that mention the user and were not seen.
     fn unread_mention_count(&self, chat_id: i64) -> i32 {
         self.messages
@@ -304,10 +358,12 @@ impl Engine {
             as i32
     }
 
-    /// As TDLib, viewing messages reads the mentions among them and, out of
-    /// forums (whose topics are read one by one), reads the chat up to the
-    /// newest of them: `updateMessageMentionRead` and `updateChatReadInbox`.
-    fn view_messages(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) {
+    /// As TDLib, viewing messages reads the mentions among them and reads
+    /// the chat up to the newest of them: `updateMessageMentionRead` and
+    /// `updateChatReadInbox`. A forum is read topic by topic, and only when
+    /// the messages are viewed in the history of their topic: then the
+    /// topic is read with `updateForumTopic` (see [`Self::read_topic`]).
+    fn view_messages(&mut self, client_id: i32, chat_id: i64, ids: &[i64], source: &str) {
         let Some(messages) = self.messages.get_mut(&chat_id) else {
             return;
         };
@@ -355,6 +411,71 @@ impl Engine {
                 }),
             );
         }
+        if is_forum && source == "messageSourceForumTopicHistory" {
+            self.read_topic(client_id, chat_id, ids);
+        }
+    }
+
+    /// Reads the forum topic of the messages `ids` up to the newest of them.
+    fn read_topic(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) {
+        let topic_id = ids.iter().find_map(|id| {
+            match self.messages.get(&chat_id)?.get(id)?.topic_id.as_ref()? {
+                enums::MessageTopic::Forum(topic) => Some(topic.forum_topic_id),
+                _ => None,
+            }
+        });
+        let Some(spec) = topic_id.and_then(|id| self.topic_spec(chat_id, id)) else {
+            return;
+        };
+        let newest_viewed = ids.iter().copied().max().unwrap_or_default();
+        if newest_viewed <= self.topic_read_state(chat_id, &spec).0 {
+            return;
+        }
+        self.topic_last_read.insert((chat_id, spec.id), newest_viewed);
+        self.update(
+            client_id,
+            enums::Update::ForumTopic(types::UpdateForumTopic {
+                chat_id,
+                forum_topic_id: spec.id,
+                is_pinned: spec.pinned,
+                last_read_inbox_message_id: newest_viewed,
+                last_read_outbox_message_id: 0,
+                unread_mention_count: self.topic_unread_mention_count(chat_id, spec.id),
+                unread_reaction_count: 0,
+                unread_poll_vote_count: 0,
+                notification_settings: scenario::notification_settings(),
+                draft_message: None,
+            }),
+        );
+    }
+
+    fn topic_spec(&self, chat_id: i64, topic_id: i32) -> Option<scenario::TopicSpec> {
+        let chat = self.scenario.chats.iter().find(|c| c.with.id == chat_id)?;
+        chat.forum.as_ref()?.topics.iter().find(|t| t.id == topic_id).cloned()
+    }
+
+    /// The last read incoming message of a forum topic and the number of
+    /// incoming messages after it. Until the topic is read, the `unread`
+    /// newest incoming messages of the scenario are unread.
+    fn topic_read_state(&self, chat_id: i64, topic: &scenario::TopicSpec) -> (i64, i32) {
+        let wanted = scenario::message_topic(topic.id);
+        let incoming: Vec<i64> = self.messages.get(&chat_id).map_or(vec![], |messages| {
+            messages
+                .values()
+                .filter(|m| m.topic_id == wanted && !m.is_outgoing)
+                .map(|m| m.id)
+                .collect()
+        });
+        let last_read = match self.topic_last_read.get(&(chat_id, topic.id)) {
+            Some(id) => *id,
+            None => match topic.unread.max(0) as usize {
+                0 => incoming.last().copied().unwrap_or_default(),
+                n if n >= incoming.len() => 0,
+                n => incoming[incoming.len() - n] - 1,
+            },
+        };
+        let unread = incoming.iter().filter(|id| **id > last_read).count() as i32;
+        (last_read, unread)
     }
 
     fn ready(&mut self, client_id: i32) {
@@ -374,8 +495,9 @@ impl Engine {
                     .as_array()
                     .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
                     .unwrap_or_default();
+                let source = request["source"]["@type"].as_str().unwrap_or_default().to_owned();
                 self.ok(client_id, extra);
-                self.view_messages(client_id, chat_id, &ids);
+                self.view_messages(client_id, chat_id, &ids, &source);
             }
             "setLogVerbosityLevel" | "setOption" | "openChat" | "closeChat"
             | "sendChatAction" | "setChatDraftMessage" | "toggleChatIsMarkedAsUnread"
@@ -466,6 +588,7 @@ impl Engine {
             }
             "searchChats" | "searchChatsOnServer" => {
                 let query = request["query"].as_str().unwrap_or_default().to_lowercase();
+                self.play_remote_events_after_search(client_id, &query);
                 let chat_ids: Vec<i64> = self
                     .scenario
                     .chats
@@ -539,6 +662,108 @@ impl Engine {
                     extra,
                 );
             }
+            "getContacts" => {
+                let user_ids: Vec<i64> = self
+                    .scenario
+                    .chats
+                    .iter()
+                    .filter(|c| c.forum.is_none())
+                    .map(|c| c.with.id)
+                    .collect();
+                self.emit(
+                    client_id,
+                    enums::Users::Users(types::Users {
+                        total_count: user_ids.len() as i32,
+                        user_ids,
+                    }),
+                    extra,
+                );
+            }
+            // As TDLib does, the chat comes with its updates before the
+            // result.
+            "createNewBasicGroupChat" => {
+                let title = request["title"].as_str().unwrap_or_default().trim().to_owned();
+                if title.is_empty() {
+                    self.error(client_id, extra, 400, "CHAT_TITLE_EMPTY");
+                    return true;
+                }
+                let user_ids: Vec<i64> = request["user_ids"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(|id| id.as_i64()).collect())
+                    .unwrap_or_default();
+                let (added, failed): (Vec<i64>, Vec<i64>) = user_ids
+                    .into_iter()
+                    .partition(|id| !self.scenario.uninvitable.contains(id));
+                let id = self.next_created_chat_id();
+                let (basic_group, chat) =
+                    scenario::new_basic_group(id, &title, added.len() as i32 + 1);
+                let chat_id = chat.id;
+                self.update(client_id, enums::Update::BasicGroup(types::UpdateBasicGroup { basic_group }));
+                self.update(client_id, enums::Update::NewChat(types::UpdateNewChat { chat }));
+                self.created_chat_on_top(client_id, chat_id);
+                self.emit(
+                    client_id,
+                    enums::CreatedBasicGroupChat::CreatedBasicGroupChat(types::CreatedBasicGroupChat {
+                        chat_id,
+                        failed_to_add_members: types::FailedToAddMembers {
+                            failed_to_add_members: failed
+                                .into_iter()
+                                .map(|user_id| types::FailedToAddMember {
+                                    user_id,
+                                    premium_would_allow_invite: false,
+                                    premium_required_to_send_messages: false,
+                                })
+                                .collect(),
+                        },
+                    }),
+                    extra,
+                );
+            }
+            "createNewSupergroupChat" => {
+                let title = request["title"].as_str().unwrap_or_default().trim().to_owned();
+                if title.is_empty() {
+                    self.error(client_id, extra, 400, "CHAT_TITLE_EMPTY");
+                    return true;
+                }
+                if request["is_channel"].as_bool() != Some(true) {
+                    // Only channels are created this way by the app.
+                    return false;
+                }
+                let id = self.next_created_chat_id();
+                let (supergroup, chat) = scenario::new_channel(id, &title);
+                self.update(client_id, enums::Update::Supergroup(types::UpdateSupergroup { supergroup }));
+                self.update(
+                    client_id,
+                    enums::Update::NewChat(types::UpdateNewChat { chat: chat.clone() }),
+                );
+                self.created_chat_on_top(client_id, chat.id);
+                self.emit(client_id, enums::Chat::Chat(chat), extra);
+            }
+            // No advertisements, as in the channels the user created.
+            "getChatSponsoredMessages" => self.emit(
+                client_id,
+                enums::SponsoredMessages::SponsoredMessages(types::SponsoredMessages {
+                    messages: vec![],
+                    messages_between: 0,
+                }),
+                extra,
+            ),
+            // The groups the user created: no description, the user is the
+            // only member the app is told about.
+            "getBasicGroupFullInfo" => self.emit(
+                client_id,
+                enums::BasicGroupFullInfo::BasicGroupFullInfo(types::BasicGroupFullInfo {
+                    photo: None,
+                    description: String::new(),
+                    creator_user_id: self.scenario.me.id,
+                    members: vec![],
+                    can_hide_members: false,
+                    can_toggle_aggressive_anti_spam: false,
+                    invite_link: None,
+                    bot_commands: vec![],
+                }),
+                extra,
+            ),
             "getMe" => {
                 let me = scenario::user(&self.scenario.me);
                 self.emit(client_id, enums::User::User(me), extra);
@@ -682,6 +907,10 @@ impl Engine {
                 let id = request["file_id"].as_i64().unwrap_or_default() as i32;
                 let (name, data) = if self.is_sticker_file(id) {
                     (format!("{id}.json"), EMOJI)
+                } else if self.is_animation_file(id) {
+                    (format!("{id}.webm"), ANIMATION)
+                } else if self.is_animation_thumbnail_file(id) {
+                    (format!("{id}.mp4"), ANIMATION)
                 } else {
                     (format!("{id}.png"), PHOTO)
                 };
@@ -737,12 +966,6 @@ impl Engine {
                 let reactions =
                     enums::AvailableReactions::AvailableReactions(scenario::available_reactions());
                 self.emit(client_id, reactions, extra);
-            }
-            // No stickers: the app keeps the place of a custom emoji empty.
-            "getCustomEmojiStickers" => {
-                let stickers =
-                    enums::Stickers::Stickers(types::Stickers { stickers: vec![] });
-                self.emit(client_id, stickers, extra);
             }
             "sendMessage" => self.send_message(client_id, request, extra),
             // A group without bots, nor anything else of interest.
@@ -813,6 +1036,26 @@ impl Engine {
                         next_offset_message_id: 0,
                         next_offset_forum_topic_id: 0,
                     }),
+                    extra,
+                );
+            }
+            // Only the icons of the topics have stickers; the app keeps the
+            // place of any other custom emoji empty.
+            "getCustomEmojiStickers" => {
+                let stickers = request["custom_emoji_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_i64().or_else(|| id.as_str()?.parse().ok()))
+                    .filter_map(|id| {
+                        let topic_id = scenario::topic_of_icon(id)?;
+                        let emoji = self.topic_icon(topic_id)?;
+                        Some(scenario::topic_icon_sticker(topic_id, emoji, EMOJI.len() as i64))
+                    })
+                    .collect();
+                self.emit(
+                    client_id,
+                    enums::Stickers::Stickers(types::Stickers { stickers }),
                     extra,
                 );
             }
@@ -911,15 +1154,46 @@ impl Engine {
     /// The messages of a chat like `getChatHistory`: from `from` (the newest
     /// when 0) toward older ones, shifted by `offset` (negative for newer
     /// ones), newest first.
-    /// Whether the file is the sticker of an animated emoji of a message.
+    /// Whether the file is the sticker of an animated emoji of a message or
+    /// of the icon of a topic.
     fn is_sticker_file(&self, file_id: i32) -> bool {
-        self.messages
+        let topic_icon_files = scenario::topic_icon_file_id(1)..scenario::topic_icon_file_id(10_000);
+        (topic_icon_files.contains(&file_id)
+            && self.topic_icon(file_id - scenario::topic_icon_file_id(0)).is_some())
+            || self.messages
             .values()
             .flat_map(|chat| chat.values())
             .any(|message| match &message.content {
                 enums::MessageContent::MessageAnimatedEmoji(data) => {
                     data.animated_emoji.sticker.as_ref().map(|s| s.sticker.id) == Some(file_id)
                 }
+                _ => false,
+            })
+    }
+
+    fn is_animation_file(&self, file_id: i32) -> bool {
+        self.messages
+            .values()
+            .flat_map(|chat| chat.values())
+            .any(|message| match &message.content {
+                enums::MessageContent::MessageAnimation(data) => {
+                    data.animation.animation.id == file_id
+                }
+                _ => false,
+            })
+    }
+
+    /// Whether the file is the thumbnail of an animation of a message.
+    fn is_animation_thumbnail_file(&self, file_id: i32) -> bool {
+        self.messages
+            .values()
+            .flat_map(|chat| chat.values())
+            .any(|message| match &message.content {
+                enums::MessageContent::MessageAnimation(data) => data
+                    .animation
+                    .thumbnail
+                    .as_ref()
+                    .is_some_and(|thumbnail| thumbnail.file.id == file_id),
                 _ => false,
             })
     }
@@ -954,7 +1228,12 @@ impl Engine {
                     .topic_history(chat_id, topic.id, 0, 0, 1)
                     .into_iter()
                     .next();
-                scenario::forum_topic(chat_id, topic, last, forum.author.id)
+                let mut topic_ = scenario::forum_topic(chat_id, topic, last, forum.author.id);
+                let (last_read, unread) = self.topic_read_state(chat_id, topic);
+                topic_.last_read_inbox_message_id = last_read;
+                topic_.unread_count = unread;
+                topic_.unread_mention_count = self.topic_unread_mention_count(chat_id, topic.id);
+                topic_
             })
             .collect();
         topics.sort_by_key(|t| std::cmp::Reverse(t.order));
@@ -1183,21 +1462,29 @@ impl Engine {
             }),
         );
 
-        self.play_remote_events(client_id, &text);
+        let events = self.remote_events(|event| event.after_sent == text);
+        self.play_remote_events(client_id, events);
     }
 
-    /// Plays the edits and deletions of the other participants that follow
-    /// the sent `text`, as TDLib reports them: the new content, then the
-    /// date of the edit; deletions as permanent ones.
-    fn play_remote_events(&mut self, client_id: i32, text: &str) {
-        let events: Vec<scenario::RemoteEvent> = self
-            .scenario
-            .remote
-            .iter()
-            .filter(|event| event.after_sent == text)
-            .cloned()
-            .collect();
+    fn remote_events(&self, when: impl Fn(&scenario::RemoteEvent) -> bool) -> Vec<scenario::RemoteEvent> {
+        self.scenario.remote.iter().filter(|event| when(event)).cloned().collect()
+    }
+
+    fn play_remote_events_after_search(&mut self, client_id: i32, query: &str) {
+        let events = self.remote_events(|event| {
+            !event.after_search.is_empty() && event.after_search.to_lowercase() == query
+        });
+        self.play_remote_events(client_id, events);
+    }
+
+    /// Plays the edits, deletions and new messages of the other
+    /// participants, as TDLib reports them: the new content, then the date
+    /// of the edit; deletions as permanent ones; a new message, then the
+    /// unread count of the chat. A message that is already there (the
+    /// sidebar searches twice, locally and on the server) is not sent again.
+    fn play_remote_events(&mut self, client_id: i32, events: Vec<scenario::RemoteEvent>) {
         for event in events {
+            self.play_incoming(client_id, &event);
             let Some(messages) = self.messages.get_mut(&event.chat) else {
                 continue;
             };
@@ -1244,6 +1531,47 @@ impl Engine {
                     }),
                 );
             }
+        }
+    }
+}
+
+impl Engine {
+    fn play_incoming(&mut self, client_id: i32, event: &scenario::RemoteEvent) {
+        let date = self.scenario.now;
+        for incoming in &event.incoming {
+            let Some(messages) = self.messages.get_mut(&event.chat) else {
+                return;
+            };
+            if messages.contains_key(&incoming.id) {
+                continue;
+            }
+            let message = scenario::text_message(
+                event.chat,
+                incoming.id,
+                event.chat,
+                false,
+                date,
+                &incoming.text,
+                None,
+            );
+            messages.insert(incoming.id, message.clone());
+            let last_read = self.last_read.get(&event.chat).copied().unwrap_or_default();
+            let unread_count = messages
+                .range(last_read + 1..)
+                .filter(|(_, m)| !m.is_outgoing)
+                .count() as i32;
+            self.update(
+                client_id,
+                enums::Update::NewMessage(types::UpdateNewMessage { message }),
+            );
+            self.update(
+                client_id,
+                enums::Update::ChatReadInbox(types::UpdateChatReadInbox {
+                    chat_id: event.chat,
+                    last_read_inbox_message_id: last_read,
+                    unread_count,
+                }),
+            );
         }
     }
 }
@@ -1476,6 +1804,79 @@ mod tests {
         let out = view(&mut e, "3");
         let read = out.iter().find(|v| v["@type"] == "updateChatReadInbox").unwrap();
         assert_eq!(read["unread_count"], 0);
+    }
+
+    /// As TDLib, a forum topic is read only when its messages are viewed in
+    /// its history: the topic then has a new last read message and fewer
+    /// unread messages.
+    #[test]
+    fn viewing_in_a_topic_reads_the_topic() {
+        let scenario: Scenario = serde_json::from_str(
+            r#"{"me": {"id": 137, "name": "Me"}, "chats": [{"with": {"id": -100, "name": "Forum"},
+                "forum": {"author": {"id": 1001, "name": "Alice"}, "topics": [
+                    {"id": 1, "name": "General"}, {"id": 3, "name": "Bugs", "unread": 2}]},
+                "messages": [
+                {"id": 1, "text": "general"},
+                {"id": 2, "topic": 3, "text": "read"},
+                {"id": 3, "topic": 3, "text": "unread"},
+                {"id": 4, "topic": 3, "text": "newest"}]}]}"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(scenario, None);
+        let c = e.create_client();
+        let topic = |e: &mut Engine| {
+            e.send(c, r#"{"@type":"getForumTopic","chat_id":-100,"forum_topic_id":3,"@extra":1}"#);
+            let topic = drain(e).pop().unwrap();
+            (topic["last_read_inbox_message_id"].as_i64().unwrap(), topic["unread_count"].as_i64().unwrap())
+        };
+        let view = |e: &mut Engine, source: &str| {
+            e.send(
+                c,
+                &format!(r#"{{"@type":"viewMessages","chat_id":-100,"message_ids":[3,4],"source":{source},"@extra":2}}"#),
+            );
+            drain(e)
+        };
+        assert_eq!(topic(&mut e), (2, 2));
+
+        // Without the topic as the source, the topic stays unread.
+        assert_eq!(types(&view(&mut e, "null")), ["ok"]);
+        assert_eq!(topic(&mut e), (2, 2));
+
+        let out = view(&mut e, r#"{"@type":"messageSourceForumTopicHistory"}"#);
+        let read = out.iter().find(|v| v["@type"] == "updateForumTopic").unwrap();
+        assert_eq!(read["forum_topic_id"], 3);
+        assert_eq!(read["last_read_inbox_message_id"], 4);
+        serde_json::from_value::<enums::Update>(read.clone()).unwrap();
+        assert_eq!(topic(&mut e), (4, 0));
+    }
+
+    /// A search plays the new messages that follow it, once, with the unread
+    /// count of the chat; viewing the message reads it.
+    #[test]
+    fn searches_play_incoming_messages() {
+        let scenario: Scenario = serde_json::from_str(
+            r#"{"me": {"id": 137, "name": "Me"}, "chats": [{"with": {"id": 1001, "name": "Alice"},
+                "messages": [{"id": 1, "text": "read"}]}],
+                "remote": [{"after_search": "Ping", "chat": 1001, "incoming": [{"id": 2, "text": "new"}]}]}"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(scenario, None);
+        let c = e.create_client();
+        let search = |e: &mut Engine| {
+            e.send(c, r#"{"@type":"searchChats","query":"ping","limit":10,"@extra":1}"#);
+            drain(e)
+        };
+        let out = search(&mut e);
+        let new = out.iter().find(|v| v["@type"] == "updateNewMessage").unwrap();
+        assert_eq!(new["message"]["id"], 2);
+        assert_eq!(new["message"]["is_outgoing"], false);
+        let read = out.iter().find(|v| v["@type"] == "updateChatReadInbox").unwrap();
+        assert_eq!(read["unread_count"], 2);
+        for update in out.iter().filter(|v| v.get("@extra").is_none()) {
+            serde_json::from_value::<enums::Update>(update.clone()).unwrap();
+        }
+        assert!(!types(&search(&mut e)).contains(&"updateNewMessage".to_owned()));
+        assert_eq!(e.history(1001, 0, 0, 10).iter().map(|m| m.id).collect::<Vec<_>>(), [2, 1]);
     }
 
     /// A sent text plays the edits and deletions that follow it, as updates

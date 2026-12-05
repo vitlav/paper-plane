@@ -198,6 +198,8 @@ mod imp {
         pub(super) mute_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) action_bar_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) auto_delete_label: TemplateChild<gtk::Label>,
     }
 
     #[glib::object_subclass]
@@ -420,6 +422,7 @@ mod imp {
                     bot.disconnect(handler);
                 }
             }
+            self.auto_delete_label.unparent();
             self.top_bar_revealer.unparent();
             self.reply_keyboard_revealer.unparent();
             self.command_suggestions_revealer.unparent();
@@ -471,6 +474,16 @@ impl ChatActionBar {
                 self,
                 move |_, _| {
                     obj.update_reply_keyboard();
+                }
+            ),
+        );
+        chat_signal_group.connect_notify_local(
+            Some("message-auto-delete-time"),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move |_, _| {
+                    obj.update_auto_delete_notice();
                 }
             ),
         );
@@ -1109,6 +1122,15 @@ impl ChatActionBar {
         self.notify("chat");
     }
 
+    /// Puts the cursor into the composer, if the chat has one: a channel
+    /// shows a mute button instead.
+    pub(crate) fn focus_composer(&self) {
+        let imp = self.imp();
+        if imp.action_bar_stack.visible_child_name().as_deref() == Some("entry") {
+            imp.message_entry.grab_focus();
+        }
+    }
+
     /// Replaces the text of the composer, e.g. with an inline query, and
     /// focuses it.
     pub(crate) fn set_composer_text(&self, text: &str) {
@@ -1160,11 +1182,12 @@ impl ChatActionBar {
             has_keyboard && !(one_time && imp.used_keyboard_message_id.get() == message_id),
         );
 
-        imp.message_entry.set_placeholder_text(Some(&if placeholder.is_empty() {
-            gettext("Message")
-        } else {
-            placeholder
-        }));
+        imp.message_entry
+            .set_placeholder_text(Some(&if placeholder.is_empty() {
+                gettext("Message")
+            } else {
+                placeholder
+            }));
     }
 
     /// Follows the menu button of the bot of a private chat.
@@ -1228,9 +1251,11 @@ impl ChatActionBar {
                 futures::future::Either::Left(async move {
                     tdlib::functions::get_basic_group_full_info(id, client_id)
                         .await
-                        .map(|tdlib::enums::BasicGroupFullInfo::BasicGroupFullInfo(info)| {
-                            info.bot_commands
-                        })
+                        .map(
+                            |tdlib::enums::BasicGroupFullInfo::BasicGroupFullInfo(info)| {
+                                info.bot_commands
+                            },
+                        )
                 })
             }
             model::ChatType::Supergroup(group) if !group.is_channel() => {
@@ -1238,9 +1263,11 @@ impl ChatActionBar {
                 futures::future::Either::Right(async move {
                     tdlib::functions::get_supergroup_full_info(id, client_id)
                         .await
-                        .map(|tdlib::enums::SupergroupFullInfo::SupergroupFullInfo(info)| {
-                            info.bot_commands
-                        })
+                        .map(
+                            |tdlib::enums::SupergroupFullInfo::SupergroupFullInfo(info)| {
+                                info.bot_commands
+                            },
+                        )
                 })
             }
             _ => return,
@@ -1348,7 +1375,10 @@ impl ChatActionBar {
             return;
         };
         let private = matches!(chat.chat_type(), model::ChatType::Private(_));
-        let text = command_text(&command.command, (!private).then(|| bot.username()).as_deref());
+        let text = command_text(
+            &command.command,
+            (!private).then(|| bot.username()).as_deref(),
+        );
         utils::spawn(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -1388,10 +1418,12 @@ impl ChatActionBar {
         let Some(chat) = self.chat() else {
             return;
         };
-        let Some((bot, model::BoxedBotMenuButton(button))) =
-            self.imp().menu_bot.borrow().as_ref().and_then(|(bot, _)| {
-                bot.bot_menu_button().map(|button| (bot.clone(), button))
-            })
+        let Some((bot, model::BoxedBotMenuButton(button))) = self
+            .imp()
+            .menu_bot
+            .borrow()
+            .as_ref()
+            .and_then(|(bot, _)| bot.bot_menu_button().map(|button| (bot.clone(), button)))
         else {
             return;
         };
@@ -1418,8 +1450,9 @@ impl ChatActionBar {
         match button.r#type {
             Text => {
                 let imp = self.imp();
-                if let Some(model::BoxedReplyMarkup(tdlib::enums::ReplyMarkup::ShowKeyboard(data))) =
-                    message.reply_markup()
+                if let Some(model::BoxedReplyMarkup(tdlib::enums::ReplyMarkup::ShowKeyboard(
+                    data,
+                ))) = message.reply_markup()
                 {
                     if data.one_time {
                         imp.used_keyboard_message_id.set(message.id());
@@ -1584,6 +1617,29 @@ impl ChatActionBar {
                 },
             }
         }
+        self.update_auto_delete_notice();
+    }
+
+    /// The notice of how soon the messages are deleted, if it is shown.
+    pub(crate) fn auto_delete_notice(&self) -> Option<glib::GString> {
+        let label = &self.imp().auto_delete_label;
+        label.is_visible().then(|| label.label())
+    }
+
+    /// Shows how soon the messages are deleted above the composer, in a chat
+    /// whose messages are deleted automatically.
+    fn update_auto_delete_notice(&self) {
+        let imp = self.imp();
+        let time = self
+            .chat()
+            .map_or(0, |chat| chat.message_auto_delete_time());
+        let shown =
+            time > 0 && imp.action_bar_stack.visible_child_name().as_deref() == Some("entry");
+        if shown {
+            imp.auto_delete_label
+                .set_label(&strings::auto_delete_notice(time));
+        }
+        imp.auto_delete_label.set_visible(shown);
     }
 
     fn update_signal_groups(&self) {
@@ -1944,11 +2000,10 @@ pub(crate) fn gtk_check() {
 
         // Choosing one sends it in place of the typed text
         bar.activate_command_suggestion(1);
-        assert!(
-            imp.message_entry
-                .formatted_text()
-                .is_none_or(|text| text.0.text.is_empty())
-        );
+        assert!(imp
+            .message_entry
+            .formatted_text()
+            .is_none_or(|text| text.0.text.is_empty()));
         assert!(suggestions(&bar).is_empty());
     });
 }
@@ -2020,6 +2075,10 @@ mod command_tests {
     fn commands_name_their_bot_in_groups() {
         assert_eq!(command_text("start", None), "/start");
         assert_eq!(command_text("start", Some("pizza_bot")), "/start@pizza_bot");
-        assert_eq!(command_text("start", Some("")), "/start", "a bot without a username");
+        assert_eq!(
+            command_text("start", Some("")),
+            "/start",
+            "a bot without a username"
+        );
     }
 }

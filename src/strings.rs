@@ -452,6 +452,7 @@ pub(crate) fn message_content(message: &model::Message) -> String {
 
     match message.content().0 {
         MessageText(data) => data.text.text,
+        MessageRichMessage(data) => crate::rich_message::plain_text(&data.message),
         MessageLocation(_) => gettext("Location"),
         MessageLiveLocation(_) => gettext("Live Location"),
         MessageAnimation(data) => message_animation(&data.caption.text),
@@ -859,6 +860,46 @@ fn message_contact_registered(sender: &model::MessageSender) -> String {
     gettext_f("{sender} joined Telegram", &[("sender", &sender)])
 }
 
+/// The period after which the messages of a chat are deleted automatically,
+/// e.g. "1 day" or "2 weeks", from its `message_auto_delete_time`.
+pub(crate) fn auto_delete_period(seconds: i32) -> String {
+    const MINUTE: i32 = 60;
+    const HOUR: i32 = 60 * MINUTE;
+    const DAY: i32 = 24 * HOUR;
+    const WEEK: i32 = 7 * DAY;
+    // Telegram's month and year are 31 and 365 days.
+    const MONTH: i32 = 31 * DAY;
+    const YEAR: i32 = 365 * DAY;
+
+    let seconds = seconds.max(1);
+    let (num, singular, plural) = if seconds % YEAR == 0 {
+        (seconds / YEAR, "{num} year", "{num} years")
+    } else if seconds % MONTH == 0 {
+        (seconds / MONTH, "{num} month", "{num} months")
+    } else if seconds % WEEK == 0 {
+        (seconds / WEEK, "{num} week", "{num} weeks")
+    } else if seconds % DAY == 0 {
+        (seconds / DAY, "{num} day", "{num} days")
+    } else if seconds % HOUR == 0 {
+        (seconds / HOUR, "{num} hour", "{num} hours")
+    } else if seconds % MINUTE == 0 {
+        (seconds / MINUTE, "{num} minute", "{num} minutes")
+    } else {
+        (seconds, "{num} second", "{num} seconds")
+    };
+    ngettext_f(singular, plural, num as u32, &[("num", &num.to_string())])
+}
+
+/// The notice above the composer of a chat whose messages are deleted
+/// automatically after `seconds`.
+pub(crate) fn auto_delete_notice(seconds: i32) -> String {
+    gettext_f(
+        // Translators: {period} is e.g. "1 day" or "2 weeks"
+        "New messages are deleted automatically after {period}",
+        &[("period", &auto_delete_period(seconds))],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -871,6 +912,43 @@ mod tests {
             let chat = add_chat(&session, ME);
             let message = model::Message::new(&chat, message(ME, 1, DAY, 0, live_location(900)));
             assert_eq!(message_content(&message), gettext("Live Location"));
+        });
+    }
+
+    #[test]
+    fn auto_delete_periods_use_the_largest_whole_unit() {
+        assert_eq!(auto_delete_period(86400), "1 day");
+        assert_eq!(auto_delete_period(604800), "1 week");
+        assert_eq!(auto_delete_period(2678400), "1 month");
+        assert_eq!(auto_delete_period(2 * 86400), "2 days");
+        assert_eq!(auto_delete_period(365 * 86400), "1 year");
+        assert_eq!(auto_delete_period(137 * 60), "137 minutes");
+        assert_eq!(auto_delete_period(137), "137 seconds");
+    }
+
+    #[test]
+    fn rich_messages_are_shown_as_plain_text() {
+        isolated(|| {
+            let session = session();
+            let chat = add_chat(&session, ME);
+            let paragraph = |text: &str| {
+                tdlib::enums::PageBlock::Paragraph(tdlib::types::PageBlockParagraph {
+                    text: tdlib::enums::RichText::Plain(tdlib::types::RichTextPlain {
+                        text: text.to_owned(),
+                    }),
+                })
+            };
+            let content = tdlib::enums::MessageContent::MessageRichMessage(
+                tdlib::types::MessageRichMessage {
+                    message: tdlib::types::RichMessage {
+                        blocks: vec![paragraph("137"), paragraph("<b>")],
+                        is_rtl: false,
+                        is_full: true,
+                    },
+                },
+            );
+            let message = model::Message::new(&chat, message(ME, 1, DAY, 0, content));
+            assert_eq!(message_content(&message), "137\n<b>");
         });
     }
 }

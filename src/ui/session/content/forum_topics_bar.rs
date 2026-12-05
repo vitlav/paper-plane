@@ -3,16 +3,19 @@
 //! With room enough the topics have their names, otherwise only their icons.
 
 use std::cell::Cell;
+use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
+use gettextrs::gettext;
 use glib::clone;
 use glib::subclass::Signal;
 use gtk::gio;
 use gtk::glib;
 
+use super::forum_topic_icon::ForumTopicIcon;
 use crate::model;
 use crate::utils;
 
@@ -390,12 +393,13 @@ mod chip_imp {
     pub(crate) struct ForumTopicChip {
         pub(super) topic: RefCell<Option<model::ForumTopic>>,
         pub(super) bindings: RefCell<Vec<glib::Binding>>,
-        pub(super) unread_handler: RefCell<Option<glib::SignalHandlerId>>,
+        pub(super) unread_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         pub(super) show_names: Cell<bool>,
-        pub(super) avatar: adw::Avatar,
+        pub(super) icon: OnceCell<ForumTopicIcon>,
         pub(super) badge: gtk::Label,
         pub(super) name_label: gtk::Label,
         pub(super) unread_label: gtk::Label,
+        pub(super) mention_label: gtk::Label,
     }
 
     #[glib::object_subclass]
@@ -432,8 +436,7 @@ mod chip_imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            self.avatar.set_size(ICON_SIZE);
-            self.avatar.set_show_initials(true);
+            let topic_icon = self.icon.get_or_init(|| ForumTopicIcon::new(ICON_SIZE));
 
             // Without the names, the unread count is a badge on the icon.
             self.badge.add_css_class("unread-count");
@@ -443,7 +446,7 @@ mod chip_imp {
             self.badge.set_can_target(false);
 
             let icon = gtk::Overlay::new();
-            icon.set_child(Some(&self.avatar));
+            icon.set_child(Some(topic_icon));
             icon.add_overlay(&self.badge);
             icon.set_valign(gtk::Align::Center);
             icon.set_halign(gtk::Align::Center);
@@ -457,9 +460,16 @@ mod chip_imp {
             self.unread_label.add_css_class("unread-count");
             self.unread_label.set_valign(gtk::Align::Center);
 
+            self.mention_label.set_label("@");
+            self.mention_label.add_css_class("unread-mention-count");
+            self.mention_label.set_valign(gtk::Align::Center);
+            self.mention_label
+                .set_tooltip_text(Some(&gettext("You were mentioned")));
+
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             row.append(&icon);
             row.append(&self.name_label);
+            row.append(&self.mention_label);
             row.append(&self.unread_label);
 
             self.obj().set_child(Some(&row));
@@ -503,15 +513,16 @@ impl ForumTopicChip {
         for binding in imp.bindings.take() {
             binding.unbind();
         }
-        if let (Some(old), Some(handler)) = (self.topic(), imp.unread_handler.take()) {
-            old.disconnect(handler);
+        if let Some(old) = self.topic() {
+            for handler in imp.unread_handlers.take() {
+                old.disconnect(handler);
+            }
         }
 
         if let Some(topic) = &topic {
             let mut bindings = imp.bindings.borrow_mut();
             for (source, target, property) in [
-                ("name", imp.avatar.upcast_ref::<glib::Object>(), "text"),
-                ("name", imp.name_label.upcast_ref(), "label"),
+                ("name", imp.name_label.upcast_ref::<glib::Object>(), "label"),
                 ("name", self.upcast_ref(), "tooltip-text"),
             ] {
                 bindings.push(
@@ -521,23 +532,25 @@ impl ForumTopicChip {
                         .build(),
                 );
             }
-            for label in [&imp.unread_label, &imp.badge] {
-                bindings.push(
-                    topic
-                        .bind_property("unread-count", label, "label")
-                        .transform_to(|_, count: i32| Some(count.to_string()))
-                        .sync_create()
-                        .build(),
-                );
-            }
-            let handler = topic.connect_unread_count_notify(clone!(
+            bindings.push(
+                topic
+                    .bind_property("unread-count", &imp.unread_label, "label")
+                    .transform_to(|_, count: i32| Some(count.to_string()))
+                    .sync_create()
+                    .build(),
+            );
+            let update = clone!(
                 #[weak(rename_to = obj)]
                 self,
-                move |_| obj.update_visibility()
-            ));
-            imp.unread_handler.replace(Some(handler));
+                move |_: &model::ForumTopic| obj.update_visibility()
+            );
+            imp.unread_handlers.replace(vec![
+                topic.connect_unread_count_notify(update.clone()),
+                topic.connect_unread_mention_count_notify(update),
+            ]);
         }
 
+        imp.icon.get().unwrap().set_topic(topic.as_ref());
         imp.topic.replace(topic);
         self.update_visibility();
     }
@@ -545,11 +558,29 @@ impl ForumTopicChip {
     fn update_visibility(&self) {
         let imp = self.imp();
         let show_names = imp.show_names.get();
-        let has_unread = self.topic().is_some_and(|topic| topic.unread_count() > 0);
+        let topic = self.topic();
+        let unread = topic.as_ref().map_or(0, model::ForumTopic::unread_count);
+        let has_mention = topic
+            .as_ref()
+            .is_some_and(|topic| topic.unread_mention_count() > 0);
 
         imp.name_label.set_visible(show_names);
-        imp.unread_label.set_visible(show_names && has_unread);
-        imp.badge.set_visible(!show_names && has_unread);
+        imp.unread_label.set_visible(show_names && unread > 0);
+        imp.mention_label.set_visible(show_names && has_mention);
+
+        // Without the names there is one badge: a mention matters more than
+        // the number of unread messages.
+        if has_mention {
+            imp.badge.set_label("@");
+            imp.badge.remove_css_class("unread-count");
+            imp.badge.add_css_class("unread-mention-count");
+        } else {
+            imp.badge.set_label(&unread.to_string());
+            imp.badge.remove_css_class("unread-mention-count");
+            imp.badge.add_css_class("unread-count");
+        }
+        imp.badge
+            .set_visible(!show_names && (has_mention || unread > 0));
     }
 }
 
@@ -597,7 +628,19 @@ pub(crate) fn gtk_check() {
         chip.set_topic(Some(news.clone()));
         assert!(!chip.imp().name_label.is_visible());
         assert!(!chip.imp().badge.is_visible());
+        let mut td_news = forum_topic(-100, 2, "News", 20, false);
+        td_news.unread_count = 3;
+        topics.upsert(td_news.clone());
+        assert!(chip.imp().badge.is_visible());
+        assert_eq!(chip.imp().badge.label(), "3");
+        td_news.unread_mention_count = 1;
+        topics.upsert(td_news);
+        assert_eq!(chip.imp().badge.label(), "@");
+        assert!(chip.imp().badge.has_css_class("unread-mention-count"));
         chip.set_show_names(true);
+        assert!(!chip.imp().badge.is_visible());
+        assert!(chip.imp().mention_label.is_visible());
+        assert!(chip.imp().unread_label.is_visible());
         assert!(chip.imp().name_label.is_visible());
         assert_eq!(chip.tooltip_text().unwrap(), "News");
 

@@ -19,7 +19,8 @@ releases.
 
 ## Style
 
-- **Rust**: `cargo +nightly fmt --all` (the configuration is `.rustfmt.toml`)
+- **Rust**: `cargo +nightly fmt --all` (the configuration is `.rustfmt.toml`;
+  `nix develop` provides a nightly rustfmt and accepts `+nightly`)
   and no `clippy` warnings: the Meson test `clippy` runs it with `-D warnings`.
   The CI job `Rustfmt` checks the format. Follow the style of the code around
   you, and do not `unwrap()` what TDLib or the user can make fail: a panic in
@@ -76,7 +77,9 @@ meson test -C _build --setup packaging --suite packaging --print-errorlogs
 ```
 
 The end-to-end tests (`tests/e2e/run.py`, the fake `libtdjson`) are run as
-described in [tests/e2e/README.md](tests/e2e/README.md).
+described in [tests/e2e/README.md](tests/e2e/README.md); `build-aux/e2e.sh`
+builds, installs and runs them under Xvfb in one go
+(`build-aux/e2e.sh -k <name>` for some of them).
 
 ## Analysis
 

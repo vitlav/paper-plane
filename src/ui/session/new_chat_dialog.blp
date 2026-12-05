@@ -1,0 +1,122 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $PaplNewChatDialog : Adw.Dialog {
+  content-width: 360;
+  content-height: 560;
+
+  child: Adw.ToastOverlay toast_overlay {
+    child: Adw.NavigationView navigation_view {
+      // The members of a new group; a channel starts at the details.
+      Adw.NavigationPage {
+        tag: "members";
+        title: _("Add Members");
+
+        child: Adw.ToolbarView {
+          [top]
+          Adw.HeaderBar {
+            title-widget: Adw.WindowTitle members_title {
+              title: _("Add Members");
+            };
+
+            [end]
+            Button {
+              label: _("_Next");
+              use-underline: true;
+              action-name: "new-chat.next";
+
+              styles ["suggested-action"]
+            }
+          }
+
+          [top]
+          SearchBar {
+            search-mode-enabled: true;
+
+            child: SearchEntry search_entry {
+              placeholder-text: _("Search Contacts");
+              hexpand: true;
+              search-changed => $on_search_changed() swapped;
+            };
+          }
+
+          content: Stack members_stack {
+            StackPage {
+              name: "loading";
+
+              child: Adw.Spinner {};
+            }
+
+            StackPage {
+              name: "list";
+
+              child: ScrolledWindow {
+                hscrollbar-policy: never;
+                vexpand: true;
+
+                child: Adw.Clamp {
+                  margin-top: 12;
+                  margin-bottom: 12;
+                  margin-start: 12;
+                  margin-end: 12;
+
+                  child: ListBox members_list {
+                    selection-mode: none;
+                    valign: start;
+
+                    styles ["boxed-list"]
+                  };
+                };
+              };
+            }
+
+            StackPage {
+              name: "empty";
+
+              child: Adw.StatusPage {
+                title: _("No Contacts Found");
+                description: _("You can add members later");
+                icon-name: "system-search-symbolic";
+              };
+            }
+          };
+        };
+      }
+
+      Adw.NavigationPage details_page {
+        tag: "details";
+
+        child: Adw.ToolbarView {
+          [top]
+          Adw.HeaderBar {
+            [end]
+            Button {
+              label: _("C_reate");
+              use-underline: true;
+              action-name: "new-chat.create";
+
+              styles ["suggested-action"]
+            }
+          }
+
+          content: Adw.PreferencesPage {
+            Adw.PreferencesGroup details_group {
+              Adw.EntryRow title_row {
+                max-length: 128;
+                changed => $on_details_changed() swapped;
+                entry-activated => $on_title_activated() swapped;
+              }
+
+              Adw.EntryRow description_row {
+                title: _("Description (optional)");
+                max-length: 255;
+                visible: false;
+                changed => $on_details_changed() swapped;
+              }
+            }
+          };
+        };
+      }
+    };
+  };
+}

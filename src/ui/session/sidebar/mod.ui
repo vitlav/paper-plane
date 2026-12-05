@@ -4,6 +4,16 @@
   <menu id="primary_menu">
     <section>
       <item>
+        <attribute name="label" translatable="yes">New _Group</attribute>
+        <attribute name="action">session.new-group</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">New C_hannel</attribute>
+        <attribute name="action">session.new-channel</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
         <attribute name="label" translatable="yes">_Contacts</attribute>
         <attribute name="action">session.show-contacts</attribute>
       </item>

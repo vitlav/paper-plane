@@ -167,39 +167,40 @@ impl ClientStateSession {
     /// tests) it is disabled and only lives in memory.
     pub(crate) fn message_archive(&self) -> model::MessageArchive {
         let imp = self.imp();
-        imp.message_archive.get_or_init(|| {
-            let settings = gtk::gio::SettingsSchemaSource::default()
-                .and_then(|source| source.lookup(crate::config::APP_ID, true))
-                .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
+        imp.message_archive
+            .get_or_init(|| {
+                let settings = gtk::gio::SettingsSchemaSource::default()
+                    .and_then(|source| source.lookup(crate::config::APP_ID, true))
+                    .map(|_| gtk::gio::Settings::new(crate::config::APP_ID));
 
-            let archive = match &settings {
-                Some(_) if !cfg!(test) => model::MessageArchive::open(
-                    utils::data_dir()
-                        .join(self.client_().database_info().0.directory_base_name)
-                        .join("message-archive.sqlite"),
-                ),
-                _ => model::MessageArchive::in_memory(),
-            };
-
-            if let Some(settings) = settings {
-                archive.set_enabled(settings.boolean("keep-deleted-messages"));
-                archive.prune(settings.uint("message-archive-retention-days"));
-                settings.connect_changed(
-                    Some("keep-deleted-messages"),
-                    clone!(
-                        #[weak(rename_to = obj)]
-                        self,
-                        move |settings, key| {
-                            obj.message_archive().set_enabled(settings.boolean(key));
-                        }
+                let archive = match &settings {
+                    Some(_) if !cfg!(test) => model::MessageArchive::open(
+                        utils::data_dir()
+                            .join(self.client_().database_info().0.directory_base_name)
+                            .join("message-archive.sqlite"),
                     ),
-                );
-                let _ = imp.archive_settings.set(settings);
-            }
+                    _ => model::MessageArchive::in_memory(),
+                };
 
-            archive
-        })
-        .clone()
+                if let Some(settings) = settings {
+                    archive.set_enabled(settings.boolean("keep-deleted-messages"));
+                    archive.prune(settings.uint("message-archive-retention-days"));
+                    settings.connect_changed(
+                        Some("keep-deleted-messages"),
+                        clone!(
+                            #[weak(rename_to = obj)]
+                            self,
+                            move |settings, key| {
+                                obj.message_archive().set_enabled(settings.boolean(key));
+                            }
+                        ),
+                    );
+                    let _ = imp.archive_settings.set(settings);
+                }
+
+                archive
+            })
+            .clone()
     }
 
     /// Whether Telegram vouches for the Mini Apps of the bot.
@@ -365,6 +366,49 @@ impl ClientStateSession {
                 .map(|id| self.user_or_fetch(id))
                 .collect()
         })
+    }
+
+    /// Creates a basic group named `title` with the users of `user_ids`,
+    /// which may be empty. Returns the id of the new chat and the users that
+    /// could not be added (their privacy settings do not allow it).
+    ///
+    /// TDLib sends the `updateNewChat` of the chat before the result.
+    pub(crate) async fn create_group(
+        &self,
+        title: String,
+        user_ids: Vec<UserId>,
+    ) -> Result<(ChatId, Vec<UserId>), tdlib::types::Error> {
+        let tdlib::enums::CreatedBasicGroupChat::CreatedBasicGroupChat(created) =
+            tdlib::functions::create_new_basic_group_chat(user_ids, title, 0, self.client_().id())
+                .await?;
+        let failed = created
+            .failed_to_add_members
+            .failed_to_add_members
+            .into_iter()
+            .map(|member| member.user_id)
+            .collect();
+        Ok((created.chat_id, failed))
+    }
+
+    /// Creates a channel named `title` with the (possibly empty)
+    /// `description`. Returns the id of the new chat.
+    pub(crate) async fn create_channel(
+        &self,
+        title: String,
+        description: String,
+    ) -> Result<ChatId, tdlib::types::Error> {
+        let tdlib::enums::Chat::Chat(chat) = tdlib::functions::create_new_supergroup_chat(
+            title,
+            false,
+            true,
+            description,
+            None,
+            0,
+            false,
+            self.client_().id(),
+        )
+        .await?;
+        Ok(chat.id)
     }
 
     fn set_private_chats_notification_settings(
@@ -606,6 +650,11 @@ impl ClientStateSession {
                 }
             }
             ChatBlockList(ref data) => {
+                if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
+                    chat.handle_update(update)
+                }
+            }
+            ChatMessageAutoDeleteTime(ref data) => {
                 if let Some(chat) = self.chat_of_update(data.chat_id, &update) {
                     chat.handle_update(update)
                 }

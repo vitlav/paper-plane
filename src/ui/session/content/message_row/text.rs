@@ -95,6 +95,7 @@ impl ui::MessageBaseExt for MessageText {
 
         if let Some(message) = message.downcast_ref::<model::Message>() {
             imp.message_bubble.update_from_message(message, false);
+            message.fetch_full_rich_message();
 
             // Set content label expression
             let text_binding = model::Message::this_expression("content")
@@ -131,6 +132,9 @@ fn format_message_content_text(content: tdlib::enums::MessageContent) -> String 
     match content {
         tdlib::enums::MessageContent::MessageText(content) => {
             utils::parse_formatted_text(content.text)
+        }
+        tdlib::enums::MessageContent::MessageRichMessage(content) => {
+            crate::rich_message::markup(&content.message)
         }
         _ => format!("<i>{}</i>", gettext("This message is unsupported")),
     }

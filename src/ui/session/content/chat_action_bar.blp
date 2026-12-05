@@ -5,6 +5,20 @@ using Adw 1;
 template $PaplChatActionBar  {
   layout-manager: BoxLayout {};
 
+  Label auto_delete_label {
+    styles [
+      "dimmed",
+      "caption"
+    ]
+
+    visible: false;
+    wrap: true;
+    justify: center;
+    margin-top: 6;
+    margin-start: 12;
+    margin-end: 12;
+  }
+
   Revealer top_bar_revealer {
     child: Box {
       styles ["toolbar"]

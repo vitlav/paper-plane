@@ -118,6 +118,9 @@ mod imp {
         #[property(get)]
         pub(super) album: glib::WeakRef<model::MediaAlbum>,
         pub(super) properties_fetched: Cell<bool>,
+        /// Whether the full rich message was requested (see
+        /// `fetch_full_rich_message`).
+        pub(super) full_rich_message_fetched: Cell<bool>,
         /// When the message was deleted, in seconds since the epoch, or 0 if
         /// it was not. Only messages kept by the message archive stay in the
         /// chat history once deleted.
@@ -361,6 +364,47 @@ impl Message {
 
                 if let Err(e) = result {
                     log::warn!("Error toggling a message reaction: {e:?}");
+                }
+            }
+        ));
+    }
+
+    /// Replaces a partial rich message by the full one. TDLib sends long
+    /// rich messages cut (`is_full` false); the rest is requested once.
+    pub(crate) fn fetch_full_rich_message(&self) {
+        let tdlib::enums::MessageContent::MessageRichMessage(data) = self.content().0 else {
+            return;
+        };
+        let imp = self.imp();
+        if data.message.is_full || imp.full_rich_message_fetched.get() || self.is_deleted() {
+            return;
+        }
+        imp.full_rich_message_fetched.set(true);
+
+        utils::spawn(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                let chat = obj.chat_();
+                let Ok(client_id) = chat.client_id() else {
+                    return;
+                };
+                match tdlib::functions::get_full_rich_message(chat.id(), obj.id(), client_id).await
+                {
+                    Ok(tdlib::enums::RichMessage::RichMessage(message)) => {
+                        // The message may have been edited meanwhile.
+                        if matches!(
+                            obj.content().0,
+                            tdlib::enums::MessageContent::MessageRichMessage(_)
+                        ) {
+                            obj.set_content(model::BoxedMessageContent(
+                                tdlib::enums::MessageContent::MessageRichMessage(
+                                    tdlib::types::MessageRichMessage { message },
+                                ),
+                            ));
+                        }
+                    }
+                    Err(e) => log::warn!("Error getting the full rich message: {e:?}"),
                 }
             }
         ));

@@ -36,6 +36,9 @@ mod imp {
         /// The color of the icon of the topic, in the RGB24 format.
         #[property(get)]
         pub(super) icon_color: Cell<i32>,
+        /// The custom emoji of the icon of the topic, 0 if it has none.
+        #[property(get)]
+        pub(super) icon_custom_emoji_id: Cell<i64>,
         #[property(get)]
         pub(super) is_general: Cell<bool>,
         #[property(get)]
@@ -136,6 +139,10 @@ impl ForumTopic {
         if self.icon_color() != info.icon.color {
             imp.icon_color.set(info.icon.color);
             self.notify_icon_color();
+        }
+        if self.icon_custom_emoji_id() != info.icon.custom_emoji_id {
+            imp.icon_custom_emoji_id.set(info.icon.custom_emoji_id);
+            self.notify_icon_custom_emoji_id();
         }
         if self.is_general() != info.is_general {
             imp.is_general.set(info.is_general);

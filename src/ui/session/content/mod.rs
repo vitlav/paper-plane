@@ -1,19 +1,21 @@
 mod background;
 mod bot_keyboard;
-pub(crate) mod mini_app;
 mod chat_action_bar;
 mod chat_history;
 mod chat_history_row;
 mod chat_info_window;
 mod chat_picker_dialog;
 mod event_row;
+mod forum_topic_icon;
 mod forum_topics_bar;
 mod forum_topics_view;
 mod media_viewer;
 mod media_viewer_page;
 mod message_row;
 mod message_selection;
+pub(crate) mod mini_app;
 mod send_media_window;
+pub(crate) mod telegram_link;
 
 use std::sync::OnceLock;
 
@@ -230,6 +232,12 @@ impl Content {
             &imp.history_page
         };
         imp.navigation_view.replace(&[root.get()]);
+
+        // The messages are typed right away, as in the official clients; a
+        // forum shows its topics first.
+        if chat.is_some() && !is_forum {
+            imp.chat_history.focus_composer();
+        }
     }
 
     /// Shows the messages of the forum topic `topic` of the current chat.
@@ -254,6 +262,7 @@ impl Content {
         if imp.navigation_view.visible_page().as_ref() != Some(&*imp.history_page) {
             imp.navigation_view.push(&*imp.history_page);
         }
+        imp.chat_history.focus_composer();
     }
 }
 
@@ -269,6 +278,7 @@ pub(crate) fn gtk_checks() {
     chat_history::gtk_check();
     forum_topics_view::gtk_check();
     forum_topics_bar::gtk_check();
+    forum_topic_icon::gtk_check();
     chat_action_bar::gtk_check();
     message_selection::gtk_check();
     chat_picker_dialog::gtk_check();

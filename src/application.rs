@@ -11,6 +11,7 @@ use gtk::prelude::*;
 
 use crate::config;
 use crate::ui;
+use crate::utils;
 
 mod imp {
     use super::*;
@@ -35,15 +36,20 @@ mod imp {
             log::debug!("GtkApplication<Application>::activate");
 
             let obj = self.obj();
-
-            if self.window.get().is_none() {
-                let window = ui::Window::new(&obj);
-                self.window
-                    .set(window.downgrade())
-                    .expect("Window already set.");
-            }
-
+            obj.ensure_main_window();
             obj.present_main_window();
+        }
+
+        /// Links of Telegram given to the application: `paper-plane tg://…`,
+        /// from the browser or from the shortcut of a Mini App.
+        fn open(&self, files: &[gio::File], _hint: &str) {
+            log::debug!("GtkApplication<Application>::open");
+
+            let obj = self.obj();
+            obj.ensure_main_window();
+            for file in files {
+                obj.open_link(ui::telegram_link::from_command_line(file));
+            }
         }
 
         fn startup(&self) {
@@ -88,7 +94,64 @@ impl Application {
         glib::Object::builder()
             .property("application-id", config::APP_ID)
             .property("resource-base-path", "/app/drey/paper-plane/")
+            .property("flags", gio::ApplicationFlags::HANDLES_OPEN)
             .build()
+    }
+
+    /// Creates the main window, without showing it.
+    fn ensure_main_window(&self) {
+        let imp = self.imp();
+        if imp.window.get().is_none() {
+            let window = ui::Window::new(self);
+            imp.window
+                .set(window.downgrade())
+                .expect("Window already set.");
+        }
+    }
+
+    /// Opens a link of Telegram in the active session, once the user is
+    /// logged in. Chats show the main window; Mini Apps open in a window of
+    /// their own.
+    fn open_link(&self, link: String) {
+        // The application stays while the session gets ready
+        let hold = self.hold();
+        utils::spawn(clone!(
+            #[weak(rename_to = app)]
+            self,
+            async move {
+                let _hold = hold;
+                let Some(session) = app.ready_session().await else {
+                    log::info!("No session to open {link}");
+                    app.present_main_window();
+                    return;
+                };
+                let model = session.model().unwrap();
+                ui::telegram_link::open(session.upcast_ref(), &model, &link, true).await;
+            }
+        ));
+    }
+
+    /// The view of the active session, waiting for it while the application
+    /// starts. None when nobody is logged in.
+    async fn ready_session(&self) -> Option<ui::Session> {
+        const STEP: std::time::Duration = std::time::Duration::from_millis(200);
+        const STEPS: u32 = 150;
+
+        for _ in 0..STEPS {
+            let view = self.main_window().client_manager_view().clone();
+            if let Some(session) = view.session() {
+                return Some(session);
+            }
+            let logging_in = view
+                .active_client()
+                .and_then(|client| client.state())
+                .is_some_and(|state| state.is::<crate::model::ClientStateAuth>());
+            if logging_in {
+                return None;
+            }
+            glib::timeout_future(STEP).await;
+        }
+        None
     }
 
     fn main_window(&self) -> ui::Window {

@@ -2,6 +2,7 @@
 //! the chat history when a forum is selected. Activating a topic opens its
 //! messages, as if it was a chat of its own.
 
+use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
@@ -13,6 +14,7 @@ use glib::subclass::Signal;
 use gtk::glib;
 use gtk::CompositeTemplate;
 
+use super::forum_topic_icon::ForumTopicIcon;
 use crate::model;
 use crate::strings;
 use crate::utils;
@@ -251,12 +253,13 @@ mod row_imp {
         pub(super) topic: RefCell<Option<model::ForumTopic>>,
         pub(super) bindings: RefCell<Vec<glib::Binding>>,
         pub(super) handler: RefCell<Option<glib::SignalHandlerId>>,
-        pub(super) avatar: adw::Avatar,
+        pub(super) icon: OnceCell<super::ForumTopicIcon>,
         pub(super) name_label: gtk::Label,
         pub(super) message_label: gtk::Label,
         pub(super) pinned_icon: gtk::Image,
         pub(super) closed_icon: gtk::Image,
         pub(super) unread_label: gtk::Label,
+        pub(super) mention_label: gtk::Label,
     }
 
     #[glib::object_subclass]
@@ -270,8 +273,7 @@ mod row_imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            self.avatar.set_size(40);
-            self.avatar.set_show_initials(true);
+            let icon = self.icon.get_or_init(|| super::ForumTopicIcon::new(40));
 
             self.name_label.set_xalign(0.0);
             self.name_label
@@ -295,6 +297,13 @@ mod row_imp {
             self.unread_label.add_css_class("unread-count");
             self.unread_label.set_valign(gtk::Align::Center);
 
+            // The topic in which the user was mentioned, as in the chat list.
+            self.mention_label.set_label("@");
+            self.mention_label.add_css_class("unread-mention-count");
+            self.mention_label.set_valign(gtk::Align::Center);
+            self.mention_label
+                .set_tooltip_text(Some(&gettext("You were mentioned")));
+
             let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             title_box.append(&self.closed_icon);
             title_box.append(&self.name_label);
@@ -308,9 +317,10 @@ mod row_imp {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             row.set_margin_top(6);
             row.set_margin_bottom(6);
-            row.append(&self.avatar);
+            row.append(icon);
             row.append(&text_box);
             row.append(&self.pinned_icon);
+            row.append(&self.mention_label);
             row.append(&self.unread_label);
 
             self.obj().set_child(Some(&row));
@@ -354,7 +364,8 @@ impl ForumTopicRow {
             let mut bindings = imp.bindings.borrow_mut();
             bindings.push(
                 topic
-                    .bind_property("name", &imp.avatar, "text")
+                    .bind_property("unread-mention-count", &imp.mention_label, "visible")
+                    .transform_to(|_, count: i32| Some(count > 0))
                     .sync_create()
                     .build(),
             );
@@ -399,6 +410,7 @@ impl ForumTopicRow {
             imp.handler.replace(Some(handler));
         }
 
+        imp.icon.get().unwrap().set_topic(topic.as_ref());
         imp.topic.replace(topic);
         self.update_message_preview();
     }
@@ -469,6 +481,11 @@ pub(crate) fn gtk_check() {
         row.set_topic(Some(news.clone()));
         assert_eq!(row.imp().name_label.label(), "News");
         assert!(!row.imp().unread_label.is_visible());
+        assert!(!row.imp().mention_label.is_visible());
+        let mut td_news = forum_topic(-100, 2, "News", 20, false);
+        td_news.unread_mention_count = 1;
+        topics.upsert(td_news);
+        assert!(row.imp().mention_label.is_visible());
         assert!(!row.imp().message_label.is_visible());
 
         view.set_chat(None);

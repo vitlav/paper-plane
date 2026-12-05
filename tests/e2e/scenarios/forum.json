@@ -5,13 +5,14 @@
     {
       "with": { "id": -1001370, "name": "Paper Plane Forum" },
       "unread": 1,
+      "mentions": [5],
       "forum": {
         "author": { "id": 1001, "name": "Alice Example" },
         "topics": [
           { "id": 1, "name": "General" },
           { "id": 2, "name": "Announcements", "pinned": true, "closed": true },
           { "id": 3, "name": "Bug Reports", "unread": 1 },
-          { "id": 4, "name": "Off-topic" }
+          { "id": 4, "name": "Off-topic", "icon": "☕" }
         ]
       },
       "messages": [
@@ -19,7 +20,7 @@
         { "id": 2, "topic": 2, "text": "Version 137 is out", "ago": 7200 },
         { "id": 3, "topic": 3, "outgoing": true, "text": "The topic list is missing", "ago": 3600 },
         { "id": 4, "topic": 4, "text": "Anyone up for coffee?", "ago": 1800 },
-        { "id": 5, "topic": 3, "text": "It is fixed in the next build", "ago": 60 }
+        { "id": 5, "topic": 3, "text": "@test It is fixed in the next build", "ago": 60 }
       ]
     },
     {

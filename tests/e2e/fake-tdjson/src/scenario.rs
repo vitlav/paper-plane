@@ -41,13 +41,21 @@ pub struct Scenario {
     /// or delete their messages.
     #[serde(default)]
     pub remote: Vec<RemoteEvent>,
+    /// Users whose privacy settings do not let them be added to groups:
+    /// createNewBasicGroupChat creates the group without them.
+    #[serde(default)]
+    pub uninvitable: Vec<i64>,
 }
 
-/// Edits and deletions by somebody else, played once the user sent the
-/// text `after_sent`, after the sent message.
+/// Edits, deletions and new messages by somebody else, played once the
+/// user sent the text `after_sent`, after the sent message, or searched for
+/// `after_search` in the sidebar (which leaves the open chat as it is).
 #[derive(Debug, Clone, Deserialize)]
 pub struct RemoteEvent {
+    #[serde(default)]
     pub after_sent: String,
+    #[serde(default)]
+    pub after_search: String,
     pub chat: i64,
     /// A message that gets a new text.
     #[serde(default)]
@@ -55,6 +63,15 @@ pub struct RemoteEvent {
     /// Messages that are deleted for everyone.
     #[serde(default)]
     pub delete: Vec<i64>,
+    /// New messages from the other side of the chat.
+    #[serde(default)]
+    pub incoming: Vec<RemoteIncoming>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RemoteIncoming {
+    pub id: i64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -104,6 +121,10 @@ pub struct ChatSpec {
     /// chat id) whose messages are split into topics.
     #[serde(default)]
     pub forum: Option<ForumSpec>,
+    /// The time in seconds after which the new messages of the chat are
+    /// deleted automatically, or 0.
+    #[serde(default)]
+    pub auto_delete_time: i32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -124,10 +145,49 @@ pub struct TopicSpec {
     pub closed: bool,
     #[serde(default)]
     pub unread: i32,
+    /// The emoji of the custom emoji that is the icon of the topic; without
+    /// one the topic has the default icon.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// The id of the General topic of a forum.
 pub const GENERAL_TOPIC_ID: i32 = 1;
+
+/// The custom emoji of the icon of the topic `topic_id`.
+pub fn topic_icon_id(topic_id: i32) -> i64 {
+    1_370_000 + i64::from(topic_id)
+}
+
+/// The topic whose icon is the custom emoji `id`, if it is one.
+pub fn topic_of_icon(id: i64) -> Option<i32> {
+    i32::try_from(id - 1_370_000).ok().filter(|topic_id| *topic_id > 0 && *topic_id < 10_000)
+}
+
+/// The file of the sticker of the custom emoji of the topic `topic_id`.
+pub fn topic_icon_file_id(topic_id: i32) -> i32 {
+    800_000 + topic_id
+}
+
+/// The sticker of the custom emoji of the icon of a topic, animated as the
+/// one of an animated emoji.
+pub fn topic_icon_sticker(topic_id: i32, emoji: &str, size: i64) -> types::Sticker {
+    let file_id = topic_icon_file_id(topic_id);
+    types::Sticker {
+        id: file_id.into(),
+        set_id: 2,
+        width: 100,
+        height: 100,
+        emoji: emoji.to_owned(),
+        format: enums::StickerFormat::Tgs,
+        full_type: enums::StickerFullType::CustomEmoji(types::StickerFullTypeCustomEmoji {
+            custom_emoji_id: topic_icon_id(topic_id),
+            needs_repainting: false,
+        }),
+        thumbnail: None,
+        sticker: file(file_id, None, size),
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageSpec {
@@ -142,6 +202,10 @@ pub struct MessageSpec {
     /// A photo (with `text` as its caption), downloaded from the fake.
     #[serde(default)]
     pub photo: bool,
+    /// An animation (GIF) with `text` as its caption, downloaded from the
+    /// fake as a short WebM video.
+    #[serde(default)]
+    pub animation: bool,
     /// A file with this name (with `text` as its caption).
     #[serde(default)]
     pub document: Option<String>,
@@ -245,7 +309,7 @@ fn permissions() -> types::ChatPermissions {
     }
 }
 
-fn notification_settings() -> types::ChatNotificationSettings {
+pub fn notification_settings() -> types::ChatNotificationSettings {
     types::ChatNotificationSettings {
         use_default_mute_for: true,
         mute_for: 0,
@@ -319,7 +383,7 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
                 max_reaction_count: 11,
             },
         ),
-        message_auto_delete_time: 0,
+        message_auto_delete_time: spec.auto_delete_time,
         emoji_status: None,
         background: None,
         theme: None,
@@ -337,6 +401,75 @@ pub fn private_chat(spec: &ChatSpec, last_read_inbox_message_id: i64) -> types::
         text_composition_parameters: None,
         client_data: String::new(),
     }
+}
+
+/// A chat of `type_` named `title` created by the user, without positions
+/// (see [`main_position`]).
+fn created_chat(id: i64, type_: enums::ChatType, title: &str) -> types::Chat {
+    let spec = ChatSpec {
+        with: Person {
+            id,
+            name: title.to_owned(),
+            channel: false,
+        },
+        unread: 0,
+        messages: vec![],
+        filler: 0,
+        mentions: vec![],
+        forum: None,
+        auto_delete_time: 0,
+    };
+    let mut chat = private_chat(&spec, 0);
+    chat.r#type = type_;
+    chat
+}
+
+/// The status of the user in a chat the user created.
+fn creator() -> enums::ChatMemberStatus {
+    enums::ChatMemberStatus::Creator(types::ChatMemberStatusCreator {
+        is_anonymous: false,
+        is_member: true,
+    })
+}
+
+/// A basic group the user created with `member_count` members (the user
+/// included), and its chat; the chat id is the negated group id.
+pub fn new_basic_group(id: i64, title: &str, member_count: i32) -> (types::BasicGroup, types::Chat) {
+    let group = types::BasicGroup {
+        id,
+        member_count,
+        status: creator(),
+        is_active: true,
+        upgraded_to_supergroup_id: 0,
+    };
+    let chat = created_chat(
+        -id,
+        enums::ChatType::BasicGroup(types::ChatTypeBasicGroup { basic_group_id: id }),
+        title,
+    );
+    (group, chat)
+}
+
+/// A channel the user created, and its chat; the chat id is the negated
+/// supergroup id.
+pub fn new_channel(id: i64, title: &str) -> (types::Supergroup, types::Chat) {
+    let person = Person {
+        id,
+        name: title.to_owned(),
+        channel: true,
+    };
+    let (mut supergroup, _) = channel(&person);
+    supergroup.member_count = 1;
+    supergroup.status = creator();
+    let chat = created_chat(
+        -id,
+        enums::ChatType::Supergroup(types::ChatTypeSupergroup {
+            supergroup_id: id,
+            is_channel: true,
+        }),
+        title,
+    );
+    (supergroup, chat)
 }
 
 /// The supergroup of a forum chat; its id is the negated chat id.
@@ -402,7 +535,11 @@ pub fn forum_topic(
             name: spec.name.clone(),
             icon: types::ForumTopicIcon {
                 color: 0x6FB9F0,
-                custom_emoji_id: 0,
+                custom_emoji_id: if spec.icon.is_some() {
+                    topic_icon_id(spec.id)
+                } else {
+                    0
+                },
             },
             creation_date: 0,
             creator_id: enums::MessageSender::User(types::MessageSenderUser {
@@ -609,6 +746,54 @@ pub fn photo_content(file_id: i32, size: i64, caption: &str) -> enums::MessageCo
     })
 }
 
+/// A 4x3 PNG, base64-encoded as TDLib sends minithumbnails.
+const ANIMATION_MINITHUMBNAIL: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGM4YWMDRww4OQArRg8Bc3oMDAAAAABJRU5ErkJggg==";
+
+/// The file of the thumbnail of the animation whose file is `file_id`.
+pub fn animation_thumbnail_file_id(file_id: i32) -> i32 {
+    file_id + 1_000_000
+}
+
+/// An animation (a GIF, which Telegram sends as a silent video), with
+/// `caption`.
+pub fn animation_content(file_id: i32, size: i64, caption: &str) -> enums::MessageContent {
+    enums::MessageContent::MessageAnimation(types::MessageAnimation {
+        animation: types::Animation {
+            duration: 2,
+            width: 64,
+            height: 48,
+            file_name: "animation.webm".to_owned(),
+            mime_type: "video/webm".to_owned(),
+            has_stickers: false,
+            // A blurred preview, as Telegram sends with every GIF: it is
+            // shown above the stream until the GIF plays.
+            minithumbnail: Some(types::Minithumbnail {
+                width: 4,
+                height: 3,
+                data: ANIMATION_MINITHUMBNAIL.to_owned(),
+            }),
+            // As Telegram, the thumbnail of a GIF is a short MPEG4 video
+            // (the fake serves its WebM), whose first frame is the sharp
+            // preview.
+            thumbnail: Some(types::Thumbnail {
+                format: enums::ThumbnailFormat::Mpeg4,
+                width: 64,
+                height: 48,
+                file: file(animation_thumbnail_file_id(file_id), None, size),
+            }),
+            animation: file(file_id, None, size),
+        },
+        caption: types::FormattedText {
+            text: caption.to_owned(),
+            entities: vec![],
+        },
+        show_caption_above_media: false,
+        has_spoiler: false,
+        is_secret: false,
+    })
+}
+
 pub fn reply_to(chat_id: i64, message_id: i64) -> enums::MessageReplyTo {
     enums::MessageReplyTo::Message(types::MessageReplyToMessage {
         chat_id,
@@ -673,6 +858,7 @@ pub fn unlisted_chat(person: &Person) -> types::Chat {
         filler: 0,
         mentions: vec![],
         forum: None,
+        auto_delete_time: 0,
     };
     let mut chat = private_chat(&spec, 0);
     chat.positions = vec![];

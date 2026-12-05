@@ -20,7 +20,7 @@ template $PaplMessageEntry {
 
       styles ["small-pill"]
 
-      ScrolledWindow {
+      ScrolledWindow scrolled_window {
         max-content-height: 200;
         hscrollbar-policy: never;
         propagate-natural-height: true;
@@ -32,7 +32,7 @@ template $PaplMessageEntry {
           wrap-mode: word_char;
           valign: center;
 
-          GestureClick {
+          GestureClick click_gesture {
             pressed => $on_gesture_click_pressed();
           }
         };

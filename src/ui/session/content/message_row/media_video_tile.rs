@@ -394,7 +394,12 @@ impl MediaVideoTile {
             #[weak(rename_to = obj)]
             self,
             move |_| {
-                obj.imp().prepared_handler_id.take();
+                let imp = obj.imp();
+                imp.prepared_handler_id.take();
+                // The preview is an overlay above the picture: once the
+                // stream has its first frame, it must step aside, or it
+                // hides the animation playing below it.
+                imp.thumbnail.set_visible(false);
                 obj.maybe_start_playback();
             }
         ));
@@ -445,10 +450,14 @@ impl MediaVideoTile {
         imp.pending_play.set(false);
         imp.media_prepared.set(false);
 
-        self.disconnect_click_handler();
+        // The click handler is kept: it is set by `update_status` according
+        // to the file status, which closing the stream does not change.
+        // Dropping it here made the tile ignore clicks after the first one,
+        // and after it was scrolled out of sight and back.
 
         // Show the preview, so that the tile is not empty once the
         // media stream is closed.
+        imp.thumbnail.set_visible(true);
         self.try_show_thumbnail();
     }
 
@@ -533,6 +542,13 @@ impl MediaVideoTile {
     /// is created on demand and playback starts as soon as it is ready.
     fn toggle_playback(&self) {
         let imp = self.imp();
+
+        // The visibility is only recomputed on scrolling and on allocation
+        // while mapped; a tile allocated before it was mapped in a chat
+        // that is not scrolled afterwards would still count as hidden.
+        if self.is_mapped() {
+            self.update_visible_on_screen();
+        }
 
         if imp.media.borrow().is_none() {
             // The video has not been decoded yet. Create the stream and
@@ -666,16 +682,15 @@ impl MediaVideoTile {
 
             let bounds = imp.picture.compute_bounds(&list_view)?;
 
-            let handlers = imp.adjustment_handlers.borrow();
-            let (vadjustment, _) = handlers.first()?;
-            let (hadjustment, _) = handlers.get(1)?;
-
-            // The area of the chat history that is currently visible.
+            // The area of the chat history that is currently visible. The
+            // list view scrolls itself: it places its rows already shifted
+            // by the scroll offset, so the bounds are relative to its
+            // visible area, not to the whole scrollable content.
             let viewport_rect = gtk::graphene::Rect::new(
-                hadjustment.value() as f32,
-                vadjustment.value() as f32,
-                hadjustment.page_size() as f32,
-                vadjustment.page_size() as f32,
+                0.0,
+                0.0,
+                list_view.width() as f32,
+                list_view.height() as f32,
             );
 
             let intersection = bounds.intersection(&viewport_rect)?;
@@ -746,6 +761,48 @@ impl MediaVideoTile {
                 obj.open_viewer();
             }
         ));
+    }
+
+    /// Whether this tile shows an animation (GIF).
+    pub(crate) fn is_animation(&self) -> bool {
+        self.imp().is_animation.get()
+    }
+
+    /// The state of the inline playback: `none` without a media stream,
+    /// `loading` until the stream is ready, then `playing` or `paused`.
+    pub(crate) fn playback_state(&self) -> &'static str {
+        match &*self.imp().media.borrow() {
+            None => "none",
+            Some(media) if !media.is_prepared() => "loading",
+            Some(media) if media.is_playing() => "playing",
+            Some(_) => "paused",
+        }
+    }
+
+    /// Whether the preview (minithumbnail or thumbnail) is drawn above the
+    /// picture of the stream, hiding it.
+    pub(crate) fn is_preview_shown(&self) -> bool {
+        let thumbnail = &self.imp().thumbnail;
+        thumbnail.is_visible() && thumbnail.has_paintable()
+    }
+
+    /// The width of the preview in pixels, see
+    /// [`MediaThumbnail::preview_width`].
+    pub(crate) fn preview_width(&self) -> i32 {
+        self.imp().thumbnail.preview_width()
+    }
+
+    /// Whether enough of the tile is visible on screen for its playback.
+    pub(crate) fn is_visible_on_screen(&self) -> bool {
+        self.imp().visible_on_screen.get()
+    }
+
+    /// Clicks the preview, through the click gesture as a click of the
+    /// pointer does, so that whatever handler the tile has connected runs.
+    pub(crate) fn click(&self) {
+        self.imp()
+            .click
+            .emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
     }
 
     /// Sets the message this tile displays.
@@ -848,7 +905,21 @@ pub(crate) fn gtk_check() {
             file_name: "loop.mp4".to_owned(),
             mime_type: "video/mp4".to_owned(),
             has_stickers: false,
-            minithumbnail: None,
+            minithumbnail: Some(tdlib::types::Minithumbnail {
+                width: 1,
+                height: 1,
+                data: glib::base64_encode(
+                    &gdk::MemoryTexture::new(
+                        1,
+                        1,
+                        gdk::MemoryFormat::R8g8b8a8,
+                        &glib::Bytes::from_owned(vec![255u8, 0, 0, 255]),
+                        4,
+                    )
+                    .save_to_png_bytes(),
+                )
+                .into(),
+            }),
             thumbnail: None,
             animation: animation_file,
         };
@@ -876,6 +947,7 @@ pub(crate) fn gtk_check() {
         // A click creates the stream and plays it, muted and looping, as
         // soon as it is ready.
         tile.toggle_playback();
+        assert!(tile.is_preview_shown(), "no preview before the playback");
         let media = wait(true).expect("a media stream");
         assert!(
             media.is_playing(),
@@ -884,6 +956,11 @@ pub(crate) fn gtk_check() {
         );
         assert!(media.is_muted());
         assert!(media.is_loop());
+        // The preview is an overlay above the stream, which it would hide.
+        assert!(
+            !tile.is_preview_shown(),
+            "the preview hides the playing animation"
+        );
 
         // Another click pauses it, and it stays paused.
         tile.toggle_playback();
@@ -899,6 +976,17 @@ pub(crate) fn gtk_check() {
         tile.pause_for_invisibility();
         assert!(!media.is_playing());
 
+        // The tile keeps reacting to clicks once its stream is closed, as
+        // when it is scrolled out of sight and back.
+        assert!(imp.click_handler_id.borrow().is_some());
         tile.close_media();
+        assert!(
+            imp.click_handler_id.borrow().is_some(),
+            "the tile ignores clicks once its stream is closed"
+        );
+        assert!(
+            tile.is_preview_shown(),
+            "the tile is empty once its stream is closed"
+        );
     });
 }

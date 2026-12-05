@@ -139,7 +139,10 @@ class App:
         path.unlink(missing_ok=True)
         self.action("auto-state")
         text = self.wait_for("state.txt", lambda: path.exists() and path.read_text(), 5)
-        state = {"messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {}, "archive": {}}
+        state = {
+            "messages": [], "reactions": {}, "can-edit": {}, "reply": [], "animations": {},
+            "archive": {}, "gifs": {},
+        }
         for line in text.splitlines():
             fields = line.split("\t")
             if fields[0] == "message":
@@ -148,6 +151,11 @@ class App:
                 state[fields[0]][int(fields[1])] = fields[2]
             elif fields[0] == "animation":
                 state["animations"][int(fields[1])] = fields[2]
+            elif fields[0] == "gif":
+                state["gifs"][int(fields[1])] = fields[2]
+                state.setdefault("gif-visibility", {})[int(fields[1])] = fields[3]
+                state.setdefault("gif-shown", {})[int(fields[1])] = fields[4]
+                state.setdefault("gif-preview-width", {})[int(fields[1])] = int(fields[5])
             elif fields[0] == "archive":
                 state["archive"][int(fields[1])] = (fields[2], fields[3])
             elif fields[0] == "reply":
@@ -311,6 +319,114 @@ def test_chat_list_open_and_send(app):
     app.quit()
     assert app.requests("close"), "TDLib was not closed on quit"
     app.assert_all_requests_supported()
+
+
+def composer(app):
+    """The state of the composer: whether it has the focus, the heights of
+    the whole field, of its scrolled part and of the text, the scroll
+    position, range and page, the top and height of the cursor in the scrolled
+    part, and the items of its open menu."""
+    fields = app.state().get("composer")
+    if not fields:
+        return None
+    focus, height, scrolled, text, value, upper, page, cursor_top, cursor_height, menu = fields
+    return {
+        "focus": focus == "true", "height": int(height), "scrolled": int(scrolled),
+        "text": int(text), "value": float(value), "upper": float(upper), "page": float(page),
+        "cursor-top": float(cursor_top), "cursor-height": int(cursor_height),
+        "menu": menu.split(",") if menu else [],
+    }
+
+
+def type_into_composer(app, text):
+    escaped = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
+    app.action("auto-composer-text", f"'{escaped}'")
+
+
+def test_composer_grows_with_the_text(app):
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
+    app.open_chat(1002)
+    app.wait_for("Bob's chat", lambda: app.state().get("open-chat", [None])[0] == "1002")
+
+    # The cursor is in the composer of an opened chat.
+    app.wait_for("the focus in the composer", lambda: (c := composer(app)) and c["focus"])
+
+    # Each new line grows the field by a line, the text filling it from the
+    # top edge to the bottom one, until the field is at its highest; the
+    # text is then scrolled to keep the cursor in sight.
+    previous = composer(app)
+    for line in range(1, 16):
+        type_into_composer(app, f"\nline {line}")
+        app.wait_for(
+            f"the composer with {line + 1} lines",
+            lambda: (c := composer(app)) and c["upper"] > previous["upper"],
+        )
+        time.sleep(0.3)  # The field grows on the next frame.
+        c = composer(app)
+        assert c["upper"] == previous["upper"] + c["cursor-height"], (
+            f"line {line}: the text did not grow by a line: {previous} -> {c}"
+        )
+        at_highest = c["upper"] > c["scrolled"]
+        if not at_highest:
+            assert c["value"] == 0, f"line {line}: the text is scrolled under the top edge: {c}"
+            assert c["scrolled"] == c["upper"], f"line {line}: the field does not fit the text: {c}"
+        else:
+            assert c["scrolled"] == 200, f"line {line}: {c}"
+            # Up to the last line, as GTK does without its bottom margin.
+            end = c["upper"] - c["scrolled"]
+            assert end - 6 <= c["value"] <= end, (
+                f"line {line}: the text is not scrolled to its end: {c}"
+            )
+        # The cursor, at the end of the text, is in sight.
+        assert 0 <= c["cursor-top"] <= c["scrolled"] - c["cursor-height"], f"line {line}: {c}"
+        previous = c
+    assert previous["upper"] > previous["scrolled"], f"the field never got to its highest: {previous}"
+    app.screenshot("composer-full")
+
+    # A long paragraph wraps into lines the same way. In another chat, whose
+    # composer has the cursor as well.
+    app.open_chat(1001)
+    app.wait_for(
+        "the empty composer of Alice's chat",
+        lambda: app.state().get("open-chat", [None])[0] == "1001"
+        and (c := composer(app)) and c["focus"] and c["upper"] < 30,
+    )
+    grown = 0
+    previous = composer(app)
+    for word in range(1, 160):
+        type_into_composer(app, f"word{word} ")
+        if word % 8:
+            continue
+        time.sleep(0.3)
+        c = composer(app)
+        if c["upper"] > previous["upper"]:
+            grown += 1
+        if c["upper"] <= 200:
+            assert c["value"] == 0, f"word {word}: the text is scrolled under the top edge: {c}"
+            assert c["scrolled"] == max(c["upper"], previous["scrolled"]), (
+                f"word {word}: the field does not fit the text: {c}"
+            )
+        assert 0 <= c["cursor-top"] <= c["scrolled"] - c["cursor-height"], f"word {word}: {c}"
+        previous = c
+    assert grown >= 10, f"the paragraph did not wrap into lines: {previous}"
+    app.screenshot("composer-paragraph")
+
+
+def test_composer_menu_on_long_press(app):
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 2)
+    app.open_chat(1002)
+    app.wait_for("the focus in the composer", lambda: (c := composer(app)) and c["focus"])
+    type_into_composer(app, "Hello")
+
+    # A long press opens the menu of the text, with paste and emoji, as a
+    # right click does.
+    app.action("auto-composer-menu")
+    c = app.wait_for("the menu of the composer", lambda: (c := composer(app)) and c["menu"] and c)
+    for item in ("Paste", "Insert Emoji"):
+        assert item in c["menu"], f"no {item} in the menu: {c['menu']}"
+    app.screenshot("composer-menu")
 
 
 def test_login_with_phone_number(app):
@@ -481,6 +597,61 @@ def test_animated_emoji_have_skin_tones(app):
     app.assert_all_requests_supported()
 
 
+def test_gifs_play_and_pause_on_click(app):
+    """A GIF at the bottom of a scrolled chat is downloaded, then played
+    inline by a click, paused by the next one and played again by a third
+    (fix/gif-playback): the tile keeps its click handler once its stream is
+    created, and counts as visible although the chat is scrolled. Before
+    the click, the first frame of its MPEG4 thumbnail is the preview, not
+    the blurred minithumbnail (fix/gif-thumbnail)."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    app.wait_for("the GIF in the history", lambda: app.state()["gifs"].get(32) == "none")
+    scroll = app.state()["scroll"]
+    assert float(scroll[0]) > 0, f"the chat is not scrolled: {scroll}"
+    def downloaded():
+        return {d["request"]["file_id"] for d in app.requests("downloadFile")}
+
+    app.wait_for("the GIF and its thumbnail downloaded", lambda: {105032, 1105032} <= downloaded())
+    time.sleep(0.5)  # The download status reaches the tile.
+    assert app.state()["gifs"][32] == "none", "played before a click"
+    assert app.state()["gif-shown"][32] == "preview", "no preview before a click"
+    # The MPEG4 thumbnail is 64 pixels wide, the minithumbnail 4: a GIF
+    # used to be previewed by a smudge, as its thumbnail was decoded as an
+    # image (fix/gif-thumbnail).
+    app.wait_for(
+        "the frame of the thumbnail as the preview",
+        lambda: app.state()["gif-preview-width"].get(32) == 64,
+    )
+    app.screenshot("gif-preview")
+
+    def gif():
+        return app.state()["gifs"].get(32)
+
+    def shown():
+        return app.state()["gif-shown"].get(32)
+
+    app.action("auto-click-animations")
+    app.wait_for("the GIF playing after a click", lambda: gif() == "playing")
+    app.screenshot("gif-playing")
+    # The preview is an overlay above the stream: left in place, it hid the
+    # playing GIF on the phone (fix/gif-playback).
+    assert shown() == "stream", "the blurred preview hides the playing GIF"
+
+    app.action("auto-click-animations")
+    app.wait_for("the GIF paused by the second click", lambda: gif() == "paused")
+    time.sleep(0.5)
+    assert gif() == "paused", "the paused GIF resumed by itself"
+    assert shown() == "stream", "the paused GIF is hidden by its preview"
+
+    app.action("auto-click-animations")
+    app.wait_for("the GIF playing again after the third click", lambda: gif() == "playing")
+    assert shown() == "stream", "the blurred preview hides the playing GIF"
+
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_photos_download_on_click_without_auto_download(app):
     """With automatic downloads off, a photo is not downloaded until it is
     clicked; then it is downloaded and shown (7679e134)."""
@@ -543,8 +714,12 @@ def test_runs_in_the_background(app):
 
 
 def at_bottom(state):
+    """Whether the history is filled and shown down to its bottom: an opened
+    history is at the bottom of nothing before, and is then scrolled down
+    while it is filled."""
     value, page, upper = (float(x) for x in state["scroll"])
-    return value + page >= upper - 2
+    filling = state.get("filling", ["false"])[0] == "true"
+    return not filling and upper > 0 and value + page >= upper - 2
 
 
 def test_sending_reveals_the_message(app):
@@ -568,6 +743,10 @@ def test_sending_reveals_the_message(app):
     )
     sent = [id_ for id_, text in state["messages"] if text == "Can you see this?"]
     assert len(sent) == 1, f"the sent message is shown {len(sent)} times"
+    # At the sent message, the button is hidden, and shown above it.
+    expect_corner(app, "no scroll-down button at the sent message", False, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the scroll-down button above the sent message", True, bottom=False)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -638,6 +817,136 @@ def test_scrolling_loads_older_messages(app):
     app.assert_all_requests_supported()
 
 
+def expect_corner(app, what, shown, unread=None, bottom=None):
+    """Waits until the scroll-down button is shown or hidden (with `unread`
+    on it, when given) and, when given, the view is at the bottom or not.
+    Returns the state."""
+    def ok(s):
+        if "corner" not in s or "scroll" not in s:
+            return None
+        button, count, _ = corner(s)
+        if button != shown or (unread is not None and count != unread):
+            return None
+        if bottom is not None and at_bottom(s) != bottom:
+            return None
+        return s
+    return app.wait_for(what, lambda: ok(app.state()))
+
+
+def test_scroll_down_button_follows_new_messages(app):
+    """As in the official clients: a new message at the bottom is scrolled
+    into view and read, and the button stays hidden; a new message while
+    the view is above the bottom leaves the view where it is, and the
+    button shows it as unread until it brings the view down to it."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    expect_corner(app, "Erin's chat at the bottom", False, 0, bottom=True)
+
+    app.action("auto-search", "'zzfirst'")
+    app.wait_for(
+        "the new message at the bottom, read",
+        lambda: (r := history_ids(app, 1005)) and 301 in r[1] and at_bottom(r[0])
+        and corner(r[0]) == (False, 0, 0)
+        and {r[0]: r[2] for r in app.chat_rows()}.get("1005") == "0" and r,
+    )
+
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom", True, 0, bottom=False)
+    app.action("auto-search", "'zzsecond'")
+    state = expect_corner(app, "the new message counted on the button", True, 1, bottom=False)
+    assert 302 in [i for i, _ in state["messages"]], "the new message is not loaded"
+
+    app.action("auto-history-action", "('scroll-down', int64 0)")
+    expect_corner(app, "the new message read at the bottom", False, 0, bottom=True)
+    viewed = {i for r in app.requests("viewMessages") for i in r["request"]["message_ids"]}
+    assert 302 in viewed, "the new message was not viewed"
+
+    # Once more at the bottom, after the button brought the view there.
+    app.action("auto-search", "'zzthird'")
+    expect_corner(app, "the third message read at the bottom", False, 0, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom again", True, 0, bottom=False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_scroll_down_button_after_switching_chats(app):
+    """The button follows the open chat: away from the bottom in one chat,
+    another read chat opens at the bottom without it, and the first one
+    too, and scrolling up there shows it again."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    expect_corner(app, "Erin's chat at the bottom", False, 0, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom", True, 0, bottom=False)
+
+    app.open_chat(1002)
+    app.wait_for(
+        "Bob's chat without the button",
+        lambda: (r := history_ids(app, 1002)) and 1 in r[1] and "corner" in r[0]
+        and corner(r[0]) == (False, 0, 0) and r,
+    )
+    app.open_chat(1005)
+    app.wait_for(
+        "Erin's chat at the bottom again",
+        lambda: (r := history_ids(app, 1005)) and 300 in r[1] and at_bottom(r[0])
+        and corner(r[0]) == (False, 0, 0) and r,
+    )
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the button above the bottom of Erin's chat", True, 0, bottom=False)
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_scroll_down_button_is_hidden_in_a_short_chat(app):
+    """A chat whose messages fit in the view cannot be scrolled down, so the
+    button is not shown, from the moment the chat is opened."""
+    app.wait_until_logged_in()
+    app.open_chat(1002)
+    # Not even while the chat is loading: it would flash up on each opening.
+    deadline = time.monotonic() + 3
+    seen = []
+    while time.monotonic() < deadline:
+        s = app.state()
+        if s.get("open-chat", [None])[0] == "1002" and "corner" in s:
+            seen.append((corner(s), s.get("scroll")))
+    assert seen and all(c == (False, 0, 0) for c, _ in seen), f"the button in a chat that fits: {seen}"
+    assert float(seen[-1][1][1]) > 0, f"Bob's chat was not laid out: {seen[-1]}"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_scroll_down_button_is_shown_above_the_bottom(app):
+    """In a read chat, the scroll-down button is shown whenever the view is
+    not at the bottom, as in the official clients, also after the chat was
+    opened at the bottom and the button was pressed there. Scrolling to the
+    bottom used to leave a flag up when the view was already there, and the
+    button then stayed hidden when the user scrolled up."""
+    app.wait_until_logged_in()
+    app.open_chat(1005)
+    app.wait_for(
+        "the history of Erin's chat at the bottom",
+        lambda: (r := history_ids(app, 1005)) and r[1] and at_bottom(r[0]) and r,
+    )
+    for attempt in ("after opening", "after pressing the button at the bottom"):
+        app.action("auto-scroll", "0.5")
+        app.wait_for(
+            f"the scroll-down button in the middle of the chat {attempt}",
+            lambda: (s := app.state()) and not at_bottom(s) and "corner" in s
+            and corner(s) == (True, 0, 0) and s,
+        )
+        app.action("auto-scroll", "1.0")
+        app.wait_for(
+            "no scroll-down button at the bottom",
+            lambda: (s := app.state()) and at_bottom(s) and "corner" in s
+            and corner(s)[0] is False and s,
+        )
+        app.action("auto-history-action", "('scroll-down', int64 0)")
+        app.action("auto-history-action", "('scroll-down', int64 0)")
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def test_jump_to_message_and_back_to_the_newest(app):
     """Jumping to an old message (as a reply does) loads the history around
     it; the scroll-down button then re-opens the history at the newest
@@ -654,6 +963,7 @@ def test_jump_to_message_and_back_to_the_newest(app):
         "the history anchored at message 5",
         lambda: (r := history_ids(app, 1005)) and r[0]["history"][1] == "5" and 5 in r[1] and r,
     )
+    expect_corner(app, "the scroll-down button at the old message", True, 0)
 
     app.action("auto-history-action", "('scroll-down', int64 0)")
     state, ids = app.wait_for(
@@ -663,6 +973,9 @@ def test_jump_to_message_and_back_to_the_newest(app):
     assert 5 not in ids, "the old messages are still loaded"
     # Re-opened at the newest message: no anchor
     assert state["history"] == ["true", "0"], state["history"]
+    expect_corner(app, "no scroll-down button at the newest message", False, 0, bottom=True)
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the scroll-down button above the newest message", True, 0, bottom=False)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -710,6 +1023,9 @@ def test_scroll_down_reaches_the_newest_and_reads_the_chat(app):
     assert 151 in viewed, "the newest message was not viewed"
     rows = {r[0]: r[2] for r in app.chat_rows()}
     assert rows["1004"] == "0", rows
+    # Read, the button is back without a count above the bottom.
+    app.action("auto-scroll", "0.5")
+    expect_corner(app, "the scroll-down button above the bottom of the read chat", True, 0, bottom=False)
     app.quit()
     app.assert_all_requests_supported()
 
@@ -777,6 +1093,58 @@ def test_search_finds_chats_contacts_and_public_chats(app):
     for request in ("searchChats", "searchChatsOnServer", "searchContacts", "searchPublicChats"):
         assert app.requests(request), f"{request} was not requested"
         assert app.requests(request)[0]["request"]["query"] == "alice"
+    app.quit()
+    app.assert_all_requests_supported()
+
+
+def test_new_group_and_channel(app):
+    """A group is created with the chosen contacts and a channel with its
+    description, from the dialog of the main menu; each new chat is opened.
+    A contact whose privacy settings do not allow it is not added, and the
+    app does not fail on it."""
+    app.wait_until_logged_in()
+    app.wait_for("the chats", lambda: len(app.chat_rows()) == 3)
+
+    app.action("auto-new-chat", "'group'")
+    app.wait_for(
+        "the contacts in the dialog",
+        lambda: app.state().get("new-chat") == ["Group", "members", "true"],
+    )
+    assert app.requests("getContacts"), "the contacts were not fetched"
+    app.action("auto-new-chat-create", "('  Team  ', '', [int64 1002, 1003])")
+    state = app.wait_for(
+        "the new group opened",
+        lambda: (s := app.state()).get("open-chat", [None, None])[1] == "Team"
+        and "new-chat" not in s
+        and s,
+    )
+    # Carol's privacy settings keep her out, which the user is told.
+    app.wait_for(
+        "the toast about Carol",
+        lambda: "Carol Example was not added" in "".join(app.state().get("toast", [])),
+    )
+    created = app.requests("createNewBasicGroupChat")
+    assert len(created) == 1, created
+    assert created[0]["request"]["title"] == "Team", created
+    assert created[0]["request"]["user_ids"] == [1002, 1003], created
+    assert any(r[1] == "Team" for r in app.chat_rows()), "the group is not in the chat list"
+
+    app.action("auto-new-chat", "'channel'")
+    app.wait_for(
+        "the channel dialog",
+        lambda: (app.state().get("new-chat") or [None])[:2] == ["Channel", "details"],
+    )
+    app.action("auto-new-chat-create", "('News', 'What is new', @ax [])")
+    app.wait_for(
+        "the new channel opened",
+        lambda: app.state().get("open-chat", [None, None])[1] == "News",
+    )
+    created = app.requests("createNewSupergroupChat")
+    assert len(created) == 1, created
+    request = created[0]["request"]
+    assert request["title"] == "News" and request["description"] == "What is new", request
+    assert request["is_channel"] is True and request["is_forum"] is False, request
+
     app.quit()
     app.assert_all_requests_supported()
 
@@ -1063,6 +1431,19 @@ def test_forum_is_split_into_topics(app):
     ], topics
     assert not app.requests("getChatHistory"), "the messages of the whole forum were loaded"
     assert app.requests("getForumTopics"), "the topics were not requested"
+    # The topic in which the user was mentioned is marked, and a topic with
+    # a custom emoji as its icon shows it.
+    rows = {t[1]: t for t in topics}
+    assert rows["Bug Reports"][3] == "1", topics
+    assert rows["Off-topic"][4] == "1370004", topics
+    assert all(rows[name][4] == "0" for name in ("General", "Bug Reports")), topics
+    app.wait_for(
+        "the custom emoji of the topic icon",
+        lambda: any(
+            1370004 in [int(i) for i in r["request"]["custom_emoji_ids"]]
+            for r in app.requests("getCustomEmojiStickers")
+        ),
+    )
     time.sleep(0.5)  # The crossfade from the spinner to the list.
     app.screenshot("forum-topics")
 
@@ -1144,8 +1525,42 @@ def test_forum_is_split_into_topics(app):
     app.assert_all_requests_supported()
 
 
+def test_reading_a_topic_resets_its_unread_count(app):
+    """The messages viewed in a forum topic are read in the topic, as in the
+    official clients: its unread count in the topic list and in the corner
+    goes to 0 and stays there when the history is scrolled back. They used
+    to be reported without the topic as the source, and TDLib then reads
+    the history of the whole chat and leaves the topic unread."""
+    app.wait_until_logged_in()
+    app.open_chat(-1001370)
+    topics = app.wait_for("the topic list", lambda: topic_rows(app) or None)
+    assert ["3", "Bug Reports", "1", "1", "0"] in topics, topics
+
+    app.action("auto-open-topic", "int32 3")
+    app.wait_for(
+        "the topic read",
+        lambda: (s := app.state()).get("open-topic", [None])[0] == "3"
+        and "corner" in s and corner(s)[1] == 0 and s,
+    )
+    views = [
+        r["request"] for r in app.requests("viewMessages")
+        if r["request"]["chat_id"] == -1001370
+    ]
+    assert views and all(
+        v["source"] and v["source"]["@type"] == "messageSourceForumTopicHistory"
+        for v in views
+    ), views
+    app.wait_for(
+        "the topic without unread messages and mentions in the list",
+        lambda: ["3", "Bug Reports", "0", "0", "0"] in topic_rows(app),
+    )
+    app.quit()
+    app.assert_all_requests_supported()
+
+
 def topic_rows(app):
-    """The topics of the open forum (id, name, unread), from state.txt."""
+    """The topics of the open forum (id, name, unread, unread mentions, custom
+    emoji of the icon), from state.txt."""
     path = app.out / "state.txt"
     path.unlink(missing_ok=True)
     app.action("auto-state")
@@ -1300,8 +1715,36 @@ def test_deleted_and_edited_messages_are_kept(app):
     app.assert_all_requests_supported()
 
 
+def test_auto_delete_notice_above_the_composer(app):
+    app.wait_until_logged_in()
+    app.wait_for("both chats", lambda: (r := app.chat_rows()) and len(r) == 2 and r)
+
+    app.open_chat(1001)
+    state = app.wait_for(
+        "the auto-delete notice in Alice's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1001"
+        and len(s["messages"]) == 2
+        and s.get("auto-delete-notice")
+        and s,
+    )
+    assert state["auto-delete-notice"] == [
+        "New messages are deleted automatically after 1 day"
+    ], state["auto-delete-notice"]
+    app.screenshot("auto-delete")
+
+    # Bob's chat keeps its messages, so it has no notice.
+    app.open_chat(1002)
+    state = app.wait_for(
+        "Bob's chat",
+        lambda: (s := app.state()).get("open-chat", [None])[0] == "1002" and s,
+    )
+    assert "auto-delete-notice" not in state, state["auto-delete-notice"]
+
+
 TESTS = [
     ("chat-list-open-and-send", "two-chats.json", test_chat_list_open_and_send),
+    ("composer-grows-with-the-text", "two-chats.json", test_composer_grows_with_the_text),
+    ("composer-menu-on-long-press", "two-chats.json", test_composer_menu_on_long_press),
     ("login-with-phone-number", "login.json", test_login_with_phone_number),
     ("survives-failing-view-messages", "view-messages-fails.json", test_survives_failing_view_messages),
     ("survives-failing-open-and-close-chat", "open-chat-fails.json", test_survives_failing_open_and_close_chat),
@@ -1309,15 +1752,21 @@ TESTS = [
     ("survives-unsupported-auth-state", "email-login.json", test_survives_unsupported_auth_state),
     ("media-replies-reactions-and-permissions", "rich-chat.json", test_media_replies_reactions_and_permissions),
     ("photos-download-on-click-without-auto-download", "rich-chat.json", test_photos_download_on_click_without_auto_download),
+    ("gifs-play-and-pause-on-click", "animation.json", test_gifs_play_and_pause_on_click),
     ("animated-emoji-have-skin-tones", "animated-emoji.json", test_animated_emoji_have_skin_tones),
     ("runs-in-the-background", "two-chats.json", test_runs_in_the_background),
     ("sending-reveals-the-message", "long-chat.json", test_sending_reveals_the_message),
     ("long-chat-opens-at-the-bottom", "long-read-chat.json", test_long_chat_opens_at_the_bottom),
     ("scrolling-loads-older-messages", "long-read-chat.json", test_scrolling_loads_older_messages),
+    ("scroll-down-button-is-shown-above-the-bottom", "long-read-chat.json", test_scroll_down_button_is_shown_above_the_bottom),
+    ("scroll-down-button-follows-new-messages", "scroll-button.json", test_scroll_down_button_follows_new_messages),
+    ("scroll-down-button-after-switching-chats", "scroll-button.json", test_scroll_down_button_after_switching_chats),
+    ("scroll-down-button-is-hidden-in-a-short-chat", "two-chats.json", test_scroll_down_button_is_hidden_in_a_short_chat),
     ("jump-to-message-and-back-to-the-newest", "long-read-chat.json", test_jump_to_message_and_back_to_the_newest),
     ("scroll-down-reaches-the-newest-and-reads-the-chat", "long-chat.json", test_scroll_down_reaches_the_newest_and_reads_the_chat),
     ("mention-button-goes-to-the-unread-mentions", "mentions.json", test_mention_button_goes_to_the_unread_mentions),
     ("search-finds-chats-contacts-and-public-chats", "search.json", test_search_finds_chats_contacts_and_public_chats),
+    ("new-group-and-channel", "new-chats.json", test_new_group_and_channel),
     ("register-a-new-account", "registration.json", test_register_a_new_account),
     ("replies-photos-and-files-are-sent", "two-chats.json", test_replies_photos_and_files_are_sent),
     ("quits-although-tdlib-hangs-at-exit", "hang-at-exit.json", test_quits_although_tdlib_hangs_at_exit),
@@ -1326,7 +1775,9 @@ TESTS = [
     ("selection-forward", "selection.json", test_selection_forward),
     ("profile-shared-media-jumps-to-the-message", "shared-media.json", test_profile_shared_media_jumps_to_the_message),
     ("forum-is-split-into-topics", "forum.json", test_forum_is_split_into_topics),
+    ("reading-a-topic-resets-its-unread-count", "forum.json", test_reading_a_topic_resets_its_unread_count),
     ("deleted-and-edited-messages-are-kept", "archive.json", test_deleted_and_edited_messages_are_kept),
+    ("auto-delete-notice-above-the-composer", "auto-delete.json", test_auto_delete_notice_above_the_composer),
 ]
 
 

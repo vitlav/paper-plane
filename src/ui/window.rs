@@ -31,6 +31,8 @@ mod imp {
         pub(super) settings: utils::PaperPlaneSettings,
         pub(super) notifier: OnceCell<Rc<Notifier>>,
         #[template_child]
+        pub(super) toast_overlay: TemplateChild<adw::ToastOverlay>,
+        #[template_child]
         pub(super) client_manager_view: TemplateChild<ui::ClientManagerView>,
     }
 
@@ -156,6 +158,11 @@ impl Window {
         glib::Object::builder().property("application", app).build()
     }
 
+    /// Shows `toast` over the content of the window.
+    pub(crate) fn add_toast(&self, toast: adw::Toast) {
+        self.imp().toast_overlay.add_toast(toast);
+    }
+
     pub(crate) fn select_chat(&self, client_id: ClientId, chat_id: ChatId) {
         self.client_manager_view().select_chat(client_id, chat_id);
     }
@@ -201,8 +208,7 @@ impl Window {
                         }
                     },
                     move |id| {
-                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application())
-                        {
+                        if let Some(app) = withdraw_window.upgrade().and_then(|w| w.application()) {
                             app.withdraw_notification(id);
                         }
                     },
@@ -248,19 +254,23 @@ fn chat_notification_id(client_id: ClientId, chat_id: ChatId) -> String {
 /// Sends a notification under the given id.
 type SendNotification = dyn Fn(&str, &gio::Notification);
 
-/// Sends and withdraws the notifications, and remembers the one shown for
-/// each chat, so that an avatar loaded late does not bring back an older or a
-/// withdrawn notification.
+/// Sends and withdraws the notifications, and remembers the latest one
+/// requested for each chat. A notification waiting for its avatar is only
+/// sent if no newer one (or a withdrawal) came in the meantime.
+///
+/// A notification is sent once: GNOME Shell shows a banner again, with its
+/// sound, every time a notification is replaced, so sending it first without
+/// the avatar and again with it popped up every message twice.
 pub(crate) struct Notifier {
     send: Box<SendNotification>,
     withdraw: Box<dyn Fn(&str)>,
-    shown: RefCell<HashMap<String, gio::Notification>>,
+    latest: RefCell<HashMap<String, gio::Notification>>,
 }
 
 impl std::fmt::Debug for Notifier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Notifier")
-            .field("shown", &self.shown.borrow().keys().collect::<Vec<_>>())
+            .field("latest", &self.latest.borrow().keys().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }
@@ -273,30 +283,41 @@ impl Notifier {
         Self {
             send: Box::new(send),
             withdraw: Box::new(withdraw),
-            shown: Default::default(),
+            latest: Default::default(),
+        }
+    }
+
+    /// Makes the notification the latest one of the id, to be sent with
+    /// `send_if_latest`.
+    fn request(&self, id: &str, notification: &gio::Notification) {
+        self.latest
+            .borrow_mut()
+            .insert(id.to_owned(), notification.clone());
+    }
+
+    /// Sends the notification if it is still the latest one of the id.
+    fn send_if_latest(&self, id: &str, notification: &gio::Notification) {
+        if self.latest.borrow().get(id) == Some(notification) {
+            (self.send)(id, notification);
+        } else {
+            log::debug!("Notification {id}: superseded, not sending");
         }
     }
 
     fn show(&self, id: &str, notification: &gio::Notification) {
-        self.shown
-            .borrow_mut()
-            .insert(id.to_owned(), notification.clone());
+        self.request(id, notification);
         (self.send)(id, notification);
     }
 
-    /// Sends the notification again (e.g. with the avatar added) if it is
-    /// still the one shown under the id.
-    fn update(&self, id: &str, notification: &gio::Notification) {
-        if self.shown.borrow().get(id) == Some(notification) {
-            (self.send)(id, notification);
-        }
-    }
-
     fn withdraw(&self, id: &str) {
-        self.shown.borrow_mut().remove(id);
+        self.latest.borrow_mut().remove(id);
         (self.withdraw)(id);
     }
 }
+
+/// How long a notification waits for the avatar of its chat to be downloaded
+/// and decoded before it is sent without it.
+const AVATAR_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The most characters of a paragraph shown in a notification.
 const NOTIFICATION_EXCERPT_MAX_CHARS: usize = 200;
@@ -451,39 +472,35 @@ fn handle_notification_group(
     }
 
     // The avatar is downloaded or decoded off the main thread, and the
-    // notification is sent again with it.
-    log::debug!(
-        "Notification {id}: sending without icon, loading {}",
-        avatar_file.id
-    );
-    notifier.show(&id, &notification);
+    // notification is sent once with it, or without it if that takes too long.
+    log::debug!("Notification {id}: loading avatar {}", avatar_file.id);
+    notifier.request(&id, &notification);
 
     let notifier = notifier.clone();
-    utils::spawn(clone!(
-        #[weak]
-        session,
-        async move {
+    let session = session.clone();
+    utils::spawn(async move {
+        let avatar = async {
             let path = if is_downloaded {
                 avatar_file.local.path
             } else {
-                match session.download_file(avatar_file.id).await {
-                    Ok(file) => file.local.path,
-                    Err(e) => {
-                        log::warn!("Failed to download an avatar: {e:?}");
-                        return;
-                    }
-                }
+                session
+                    .download_file(avatar_file.id)
+                    .await
+                    .map_err(|e| format!("Failed to download an avatar: {e:?}"))?
+                    .local
+                    .path
             };
-            match texture_loader::load(&path).await {
-                Ok(texture) => {
-                    notification.set_icon(&texture);
-                    log::debug!("Notification {id}: re-sending with avatar");
-                    notifier.update(&id, &notification);
-                }
-                Err(e) => log::warn!("Failed to load an avatar: {e}"),
-            }
+            texture_loader::load(&path)
+                .await
+                .map_err(|e| format!("Failed to load an avatar: {e}"))
+        };
+        match glib::future_with_timeout(AVATAR_WAIT, avatar).await {
+            Ok(Ok(texture)) => notification.set_icon(&texture),
+            Ok(Err(e)) => log::warn!("{e}"),
+            Err(_) => log::debug!("Notification {id}: avatar not ready, sending without it"),
         }
-    ));
+        notifier.send_if_latest(&id, &notification);
+    });
 }
 
 /// Checks of the notifications (5418fc72) that need GTK, see `ui::tests`.
@@ -546,7 +563,10 @@ pub(crate) fn gtk_check() {
 
         // Long posts are cut to their first paragraph.
         assert_eq!(notification_excerpt("hi"), "hi");
-        assert_eq!(notification_excerpt("\n first \n\n second\nthird"), "first…");
+        assert_eq!(
+            notification_excerpt("\n first \n\n second\nthird"),
+            "first…"
+        );
         let long = "word ".repeat(137);
         let excerpt = notification_excerpt(&long);
         assert!(excerpt.ends_with("word…"), "{excerpt}");
@@ -591,9 +611,19 @@ pub(crate) fn gtk_check() {
         let alice_id = chat_notification_id(client_id, alice.id());
         let bob_id = chat_notification_id(client_id, bob.id());
 
-        // A chat without a photo, and a chat whose photo is still to be
-        // downloaded: both are sent right away, not after the download.
-        // A second message of a chat replaces its notification.
+        // Runs the main loop until `count` notifications were sent, or the
+        // avatar wait is well over.
+        let wait_sent = |count: usize| {
+            // `isolated` runs the test on its own thread-default context.
+            let ctx = glib::MainContext::ref_thread_default();
+            let deadline = std::time::Instant::now() + AVATAR_WAIT * 3;
+            while sent.borrow().len() < count && std::time::Instant::now() < deadline {
+                ctx.iteration(false);
+            }
+        };
+
+        // A chat without a photo is sent right away. A second message of a
+        // chat replaces its notification.
         handle_notification_group(
             group(&alice, 1, vec![new_message(&alice, 1, "hi")], vec![]),
             &session,
@@ -609,19 +639,55 @@ pub(crate) fn gtk_check() {
             &session,
             &notifier,
         );
+        assert_eq!(*sent.borrow(), [alice_id.clone(), alice_id.clone()]);
+
+        // A chat whose photo is still to be downloaded is sent once, when the
+        // avatar is loaded or the wait for it is over, not once without the
+        // avatar and again with it (which shows the banner twice).
         handle_notification_group(
             group(&bob, 1, vec![new_message(&bob, 4, "yo")], vec![137]),
             &session,
             &notifier,
         );
-        assert_eq!(*sent.borrow(), [alice_id.clone(), alice_id.clone(), bob_id]);
         assert_eq!(*withdrawn.borrow(), ["137"]);
+        wait_sent(3);
+        assert_eq!(
+            *sent.borrow(),
+            [alice_id.clone(), alice_id.clone(), bob_id.clone()]
+        );
+
+        // Only the newest of the notifications waiting for an avatar is sent.
+        handle_notification_group(
+            group(&bob, 2, vec![new_message(&bob, 5, "one")], vec![]),
+            &session,
+            &notifier,
+        );
+        handle_notification_group(
+            group(&bob, 3, vec![new_message(&bob, 6, "two")], vec![]),
+            &session,
+            &notifier,
+        );
+        wait_sent(5);
+        assert_eq!(sent.borrow().len(), 4);
+
+        // A withdrawal cancels a notification still waiting for its avatar.
+        handle_notification_group(
+            group(&bob, 4, vec![new_message(&bob, 7, "three")], vec![]),
+            &session,
+            &notifier,
+        );
+        handle_notification_group(group(&bob, 0, vec![], vec![]), &session, &notifier);
+        wait_sent(5);
+        assert_eq!(sent.borrow().len(), 4);
 
         // Only removals keep the notification, an empty group withdraws it.
         handle_notification_group(group(&alice, 1, vec![], vec![2]), &session, &notifier);
-        assert_eq!(*withdrawn.borrow(), ["137", "2"]);
+        assert_eq!(*withdrawn.borrow(), ["137", bob_id.as_str(), "2"]);
         handle_notification_group(group(&alice, 0, vec![], vec![3]), &session, &notifier);
-        assert_eq!(*withdrawn.borrow(), ["137", "2", "3", alice_id.as_str()]);
-        assert_eq!(sent.borrow().len(), 3);
+        assert_eq!(
+            *withdrawn.borrow(),
+            ["137", bob_id.as_str(), "2", "3", alice_id.as_str()]
+        );
+        assert_eq!(sent.borrow().len(), 4);
     });
 }

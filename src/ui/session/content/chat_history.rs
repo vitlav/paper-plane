@@ -83,6 +83,9 @@ mod imp {
         pub(super) quick_reactions: OnceCell<ui::QuickReactions>,
         pub(super) is_auto_scrolling: Cell<bool>,
         pub(super) is_loading_messages: Cell<bool>,
+        /// Whether the history opened at its newest messages is filled, see
+        /// `update_scroll_down_button`.
+        pub(super) is_filling: Cell<bool>,
         pub(super) sticky: Cell<bool>,
         /// The message that was jumped to, which is tinted for a moment, or 0.
         pub(super) highlighted_message_id: Cell<i64>,
@@ -155,9 +158,13 @@ mod imp {
             klass.install_action("chat-history.scroll-down", None, move |widget, _, _| {
                 widget.handle_scroll_down();
             });
-            klass.install_action("chat-history.scroll-to-mention", None, move |widget, _, _| {
-                widget.scroll_to_mention();
-            });
+            klass.install_action(
+                "chat-history.scroll-to-mention",
+                None,
+                move |widget, _, _| {
+                    widget.scroll_to_mention();
+                },
+            );
             klass.install_action(
                 "chat-history.reply",
                 Some(glib::VariantTy::INT64),
@@ -400,6 +407,7 @@ mod imp {
                                 };
 
                                 obj.imp().is_loading_messages.set(false);
+                                obj.update_sticky_after_loading();
 
                                 if let Err(model::ChatHistoryError::AlreadyLoading) = result {
                                     log::debug!("Scroll-triggered load already in flight");
@@ -923,6 +931,15 @@ impl ChatHistory {
         self.imp().chat.upgrade()
     }
 
+    /// Puts the cursor into the composer, once the chat is shown.
+    pub(crate) fn focus_composer(&self) {
+        glib::idle_add_local_once(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move || obj.imp().chat_action_bar.focus_composer()
+        ));
+    }
+
     /// Opens or closes the chat in TDLib. While a chat is opened in TDLib,
     /// no notifications are created for it.
     pub(crate) fn set_chat_open(&self, open: bool) {
@@ -1131,10 +1148,13 @@ impl ChatHistory {
     /// whether with their names, if they are shown.
     pub(crate) fn topics_bar(&self) -> Option<(&'static str, bool)> {
         let imp = self.imp();
-        [("left", &*imp.side_topics_bar), ("top", &*imp.top_topics_bar)]
-            .into_iter()
-            .find(|(_, bar)| bar.is_visible())
-            .map(|(position, bar)| (position, bar.show_names()))
+        [
+            ("left", &*imp.side_topics_bar),
+            ("top", &*imp.top_topics_bar),
+        ]
+        .into_iter()
+        .find(|(_, bar)| bar.is_visible())
+        .map(|(position, bar)| (position, bar.show_names()))
     }
 
     fn replace_topic(&self, topic: Option<&model::ForumTopic>) {
@@ -1431,6 +1451,11 @@ impl ChatHistory {
 
                 let scrollbar = imp.scrolled_window.vscrollbar();
                 scrollbar.set_visible(false);
+                // A history opened at its newest messages is filled from the
+                // top, away from the bottom it ends up at.
+                imp.is_filling
+                    .set(model_weak.upgrade().is_some_and(|m| m.at_newest()));
+                obj.update_scroll_down_button();
 
                 let adj = imp.list_view.vadjustment().unwrap();
                 adj.set_value(0.0);
@@ -1513,6 +1538,9 @@ impl ChatHistory {
                 scrollbar.set_visible(true);
 
                 imp.is_loading_messages.set(false);
+                obj.update_sticky_after_loading();
+                imp.is_filling.set(false);
+                obj.update_scroll_down_button();
 
                 if obj.chat().is_some() {
                     obj.view_messages();
@@ -1621,16 +1649,30 @@ impl ChatHistory {
         }
 
         self.imp().sticky.set(sticky);
+        self.update_scroll_down_button();
+        self.notify("sticky");
+    }
+
+    /// Whether the history opened at its newest messages is being filled.
+    pub(crate) fn is_filling(&self) -> bool {
+        self.imp().is_filling.get()
+    }
+
+    /// Shows the scroll-down button away from the bottom, but not while the
+    /// history opened at its newest messages is filled: they are laid out
+    /// from the top, so the button flashed up on each opening.
+    fn update_scroll_down_button(&self) {
+        let imp = self.imp();
+        let shown = scroll_down_button_shown(self.sticky(), imp.is_filling.get());
+        imp.scroll_down_revealer.set_reveal_child(shown);
         // The mention button keeps its distance from the bottom when the
         // scroll-down button below it is hidden.
-        if sticky {
-            self.imp().scroll_down_revealer.add_css_class("scroll-down-hidden");
-        } else {
-            self.imp()
-                .scroll_down_revealer
+        if shown {
+            imp.scroll_down_revealer
                 .remove_css_class("scroll-down-hidden");
+        } else {
+            imp.scroll_down_revealer.add_css_class("scroll-down-hidden");
         }
-        self.notify("sticky");
     }
 
     pub(crate) fn is_secret_chat(&self) -> bool {
@@ -1653,6 +1695,35 @@ impl ChatHistory {
 
         imp.scrolled_window
             .emit_by_name::<bool>("scroll-child", &[&gtk::ScrollType::End, &false]);
+
+        // Already at the bottom, the scroll changes nothing and no change of
+        // the position would end it: the flag stayed up, and scrolling up
+        // later kept the view sticky and the scroll-down button hidden.
+        let adj = imp.list_view.vadjustment().unwrap();
+        if adj.value() + adj.page_size() >= adj.upper() {
+            imp.is_auto_scrolling.set(false);
+            self.set_sticky(true);
+        }
+    }
+
+    /// Catches up with the scrolls during a load, which the scroll handler
+    /// ignores: a view that reached the bottom meanwhile (as after sending
+    /// from an unread chat) kept the scroll-down button shown there.
+    fn update_sticky_after_loading(&self) {
+        let imp = self.imp();
+        if imp.is_auto_scrolling.get() {
+            return;
+        }
+        let adj = imp.list_view.vadjustment().unwrap();
+        let at_newest = imp
+            .model
+            .borrow()
+            .as_ref()
+            .is_none_or(|model| model.at_newest());
+        self.set_sticky(sticky_after_loading(
+            adj.value() + adj.page_size() >= adj.upper(),
+            at_newest,
+        ));
     }
 
     /// Handles the scroll-down button press: shows the newest message of
@@ -1764,6 +1835,7 @@ impl ChatHistory {
             };
             let chat_id = chat.id();
             let client_id = chat.session_().client_().id();
+            let source = view_source(self.topic().is_some());
             let viewed_message_ids =
                 Vec::from_iter(imp.viewed_message_ids.borrow().iter().copied());
 
@@ -1779,7 +1851,7 @@ impl ChatHistory {
                 if let Err(e) = tdlib::functions::view_messages(
                     chat_id,
                     viewed_message_ids,
-                    None,
+                    source,
                     true,
                     client_id,
                 )
@@ -1790,6 +1862,28 @@ impl ChatHistory {
             });
         }
     }
+}
+
+/// Whether the scroll-down button is shown: away from the bottom, unless the
+/// history opened at its newest messages is being filled.
+fn scroll_down_button_shown(sticky: bool, is_filling: bool) -> bool {
+    !sticky && !is_filling
+}
+
+/// Whether the view is kept at the bottom once a load is over: only at the
+/// bottom of the newest messages. The bottom of the loaded messages around
+/// an old or unread message is not the bottom of the chat, and the button
+/// stays there.
+fn sticky_after_loading(at_bottom: bool, at_newest: bool) -> bool {
+    at_bottom && at_newest
+}
+
+/// Where the viewed messages are shown, for `viewMessages`. In a forum topic
+/// TDLib reads the messages in the topic only when told so: without a source
+/// it reads the history of the whole chat, and the unread count of the topic
+/// stays as it was.
+fn view_source(in_topic: bool) -> Option<tdlib::enums::MessageSource> {
+    in_topic.then_some(tdlib::enums::MessageSource::ForumTopicHistory)
 }
 
 /// The responses of the delete dialog besides Cancel, for deleting only for
@@ -1970,6 +2064,35 @@ mod tests {
         assert_eq!(scroll_down_move(false), ScrollDownMove::ReopenAtNewest);
     }
 
+    /// The scroll-down button waits until the opened history is filled.
+    #[test]
+    fn the_scroll_down_button_waits_for_the_history_to_be_filled() {
+        assert!(scroll_down_button_shown(false, false));
+        assert!(!scroll_down_button_shown(false, true));
+        assert!(!scroll_down_button_shown(true, false));
+    }
+
+    /// After a load, only the bottom of the newest messages hides the
+    /// scroll-down button.
+    #[test]
+    fn only_the_bottom_of_the_newest_messages_is_sticky() {
+        assert!(sticky_after_loading(true, true));
+        assert!(!sticky_after_loading(true, false));
+        assert!(!sticky_after_loading(false, true));
+        assert!(!sticky_after_loading(false, false));
+    }
+
+    /// The messages viewed in a forum topic are read in the topic, so that
+    /// its unread count goes down; elsewhere TDLib guesses the source.
+    #[test]
+    fn messages_viewed_in_a_topic_are_read_in_the_topic() {
+        assert!(matches!(
+            view_source(true),
+            Some(tdlib::enums::MessageSource::ForumTopicHistory)
+        ));
+        assert!(view_source(false).is_none());
+    }
+
     /// Automatically the topics are on the left when there is room, and at
     /// the top otherwise; the other positions ignore the width.
     #[test]
@@ -2000,8 +2123,13 @@ fn corner_buttons_gtk_check() {
         let bob = add_private_chat(&session, 43, 43, "Bob");
         let history = ChatHistory::new();
         history.set_chat(Some(&alice));
+        // The history waits for TDLib, which is not there, to be filled; it
+        // hides the scroll-down button until it is.
+        assert_eq!(history.corner_buttons(), (false, 0, 0));
+        history.imp().is_filling.set(false);
         // Away from the bottom, the scroll-down button is shown.
         history.set_sticky(false);
+        history.update_scroll_down_button();
         assert_eq!(history.corner_buttons(), (true, 0, 0));
 
         let mentions = |chat_id: i64, count: i32| {

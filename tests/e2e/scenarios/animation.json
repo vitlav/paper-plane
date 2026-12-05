@@ -1,0 +1,14 @@
+{
+  "auth": "ready",
+  "me": { "id": 137, "name": "Test User" },
+  "chats": [
+    {
+      "with": { "id": 1005, "name": "Erin Example" },
+      "filler": 30,
+      "messages": [
+        { "id": 31, "text": "Look at this", "ago": 600 },
+        { "id": 32, "animation": true, "text": "Bouncing ball", "ago": 300 }
+      ]
+    }
+  ]
+}

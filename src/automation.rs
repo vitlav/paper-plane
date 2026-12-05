@@ -170,6 +170,17 @@ impl Application {
         );
         self.add_auto_action("auto-back", None, |app, _| app.auto_back());
         self.add_auto_action(
+            "auto-composer-text",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()) {
+                Some(text) => app.auto_composer_text(text),
+                None => log::warn!("auto-composer-text: missing text"),
+            },
+        );
+        self.add_auto_action("auto-composer-menu", None, |app, _| {
+            app.auto_composer_menu()
+        });
+        self.add_auto_action(
             "auto-send-text",
             Some(glib::VariantTy::STRING),
             |app, p| match p.and_then(|p| p.get::<String>()) {
@@ -316,6 +327,27 @@ impl Application {
         self.add_auto_action("auto-download-media", None, |app, _| {
             app.auto_download_media()
         });
+        self.add_auto_action("auto-click-animations", None, |app, _| {
+            app.auto_click_animations()
+        });
+        self.add_auto_action(
+            "auto-new-chat",
+            Some(glib::VariantTy::STRING),
+            |app, p| match p.and_then(|p| p.get::<String>()).as_deref() {
+                Some(kind @ ("group" | "channel")) => app.auto_new_chat(kind),
+                _ => log::warn!("auto-new-chat: the kind is group or channel"),
+            },
+        );
+        self.add_auto_action(
+            "auto-new-chat-create",
+            Some(glib::VariantTy::new("(ssax)").unwrap()),
+            |app, p| match p.and_then(|p| p.get::<(String, String, Vec<i64>)>()) {
+                Some((title, description, members)) => {
+                    app.auto_new_chat_create(&title, &description, &members)
+                }
+                None => log::warn!("auto-new-chat-create: missing parameters"),
+            },
+        );
         self.add_auto_action("auto-search", Some(glib::VariantTy::STRING), |app, p| {
             if let Some(query) = p.and_then(|p| p.get::<String>()) {
                 app.auto_search(&query);
@@ -572,10 +604,12 @@ impl Application {
             if let Some(topics) = chat.forum_topics() {
                 for topic in topics.iter::<model::ForumTopic>().flatten() {
                     out.push_str(&format!(
-                        "topic\t{}\t{}\t{}\n",
+                        "topic\t{}\t{}\t{}\t{}\t{}\n",
                         topic.id(),
                         topic.name(),
-                        topic.unread_count()
+                        topic.unread_count(),
+                        topic.unread_mention_count(),
+                        topic.icon_custom_emoji_id()
                     ));
                 }
             }
@@ -593,6 +627,16 @@ impl Application {
                 .and_then(|p| p.tag())
             {
                 out.push_str(&format!("content-page\t{view}\n"));
+            }
+            if let Some(entry) = self.auto_composer() {
+                out.push_str(&format!("composer\t{}\n", entry.auto_state()));
+            }
+            if let Some(notice) = self
+                .auto_window()
+                .and_then(|w| descendant::<ui::ChatActionBar>(w.upcast_ref()))
+                .and_then(|bar| bar.auto_delete_notice())
+            {
+                out.push_str(&format!("auto-delete-notice\t{notice}\n"));
             }
             if let Some(model) = chat.history() {
                 out.push_str(&format!(
@@ -656,6 +700,27 @@ impl Application {
                         .skin_tone()
                         .map_or_else(|| "none".to_owned(), |tone| format!("{tone:?}"));
                     out.push_str(&format!("animation\t{}\t{skin_tone}\n", message.id()));
+                }
+                // The inline playback of the shown GIFs.
+                for tile in descendants::<ui::MediaVideoTile>(row.upcast_ref()) {
+                    if tile.is_animation() {
+                        out.push_str(&format!(
+                            "gif\t{}\t{}\t{}\t{}\t{}\n",
+                            message.id(),
+                            tile.playback_state(),
+                            if tile.is_visible_on_screen() {
+                                "visible"
+                            } else {
+                                "hidden"
+                            },
+                            if tile.is_preview_shown() {
+                                "preview"
+                            } else {
+                                "stream"
+                            },
+                            tile.preview_width(),
+                        ));
+                    }
                 }
             }
 
@@ -733,6 +798,7 @@ impl Application {
             out.push_str(&format!("download-offers\t{downloads}\n"));
             {
                 let adj = history.scrolled_window().vadjustment();
+                out.push_str(&format!("filling\t{}\n", history.is_filling()));
                 out.push_str(&format!(
                     "scroll\t{}\t{}\t{}\n",
                     adj.value(),
@@ -755,6 +821,26 @@ impl Application {
             for name in search.result_names() {
                 out.push_str(&format!("search\t{name}\n"));
             }
+        }
+        if let Some(window) = self.auto_window() {
+            walk(window.upcast_ref(), &mut |widget| {
+                if widget.type_().name() == "AdwToastWidget" {
+                    let texts: Vec<String> = descendants::<gtk::Label>(widget)
+                        .iter()
+                        .map(|label| label.label().to_string())
+                        .filter(|text| !text.is_empty())
+                        .collect();
+                    out.push_str(&format!("toast\t{}\n", texts.join("\t")));
+                }
+            });
+        }
+        if let Some(dialog) = self.new_chat_dialog() {
+            out.push_str(&format!(
+                "new-chat\t{:?}\t{}\t{}\n",
+                dialog.kind(),
+                dialog.page().unwrap_or_default(),
+                dialog.contacts_loaded()
+            ));
         }
         write_artifact("state.txt", out.as_bytes());
     }
@@ -839,6 +925,49 @@ impl Application {
         });
     }
 
+    /// Opens the dialog that creates a `group` or a `channel`, as the
+    /// items of the main menu do; its state is in state.txt.
+    fn auto_new_chat(&self, kind: &str) {
+        let Some(session) = self
+            .auto_window()
+            .and_then(|w| descendant::<ui::Session>(w.upcast_ref()))
+        else {
+            log::warn!("auto-new-chat: no session");
+            return;
+        };
+        if let Err(e) = session.activate_action(&format!("session.new-{kind}"), None) {
+            log::warn!("auto-new-chat: {e}");
+        }
+    }
+
+    fn new_chat_dialog(&self) -> Option<ui::NewChatDialog> {
+        self.auto_window()
+            .and_then(|w| descendant::<ui::NewChatDialog>(w.upcast_ref()))
+    }
+
+    /// Chooses the `members` of a new group, fills in the name and the
+    /// description and creates the chat, as the user does in the dialog.
+    fn auto_new_chat_create(&self, title: &str, description: &str, members: &[i64]) {
+        let Some(dialog) = self.new_chat_dialog() else {
+            log::warn!("auto-new-chat-create: no dialog");
+            return;
+        };
+        for id in members {
+            if !dialog.toggle_member(*id) {
+                log::warn!("auto-new-chat-create: {id} is not a contact");
+            }
+        }
+        if dialog.page().as_deref() == Some("members") {
+            if let Err(e) = dialog.activate_action("new-chat.next", None) {
+                log::warn!("auto-new-chat-create: {e}");
+            }
+        }
+        dialog.set_details(title, description);
+        if let Err(e) = dialog.activate_action("new-chat.create", None) {
+            log::warn!("auto-new-chat-create: {e}");
+        }
+    }
+
     /// Searches for `query` in the sidebar; the results are in state.txt.
     fn auto_search(&self, query: &str) {
         match self
@@ -893,6 +1022,22 @@ impl Application {
             if let Some(tile) = widget.downcast_ref::<ui::MediaPhotoTile>() {
                 if tile.offers_download() {
                     tile.click_download();
+                }
+            }
+        });
+    }
+
+    /// Clicks the animations (GIFs) of the chat history, through the click
+    /// gesture of their tiles.
+    fn auto_click_animations(&self) {
+        let Some(history) = self.chat_history() else {
+            log::warn!("auto-click-animations: no chat history");
+            return;
+        };
+        walk(history.upcast_ref(), &mut |widget| {
+            if let Some(tile) = widget.downcast_ref::<ui::MediaVideoTile>() {
+                if tile.is_animation() {
+                    tile.click();
                 }
             }
         });
@@ -967,6 +1112,30 @@ impl Application {
     }
 
     /// Types `text` into the composer of the open chat and sends it.
+    fn auto_composer(&self) -> Option<ui::MessageEntry> {
+        let window = self.auto_window()?;
+        let bar = descendant::<ui::ChatActionBar>(window.upcast_ref())?;
+        descendant::<ui::MessageEntry>(bar.upcast_ref())
+    }
+
+    /// Types `text` into the composer at the cursor, without sending it.
+    fn auto_composer_text(&self, text: String) {
+        let Some(entry) = self.auto_composer() else {
+            log::warn!("auto-composer-text: no composer");
+            return;
+        };
+        entry.auto_type(&text);
+    }
+
+    /// Opens the menu of the composer as a long press in its middle does.
+    fn auto_composer_menu(&self) {
+        let Some(entry) = self.auto_composer() else {
+            log::warn!("auto-composer-menu: no composer");
+            return;
+        };
+        entry.long_press_at_middle();
+    }
+
     fn auto_send_text(&self, text: String) {
         let Some(window) = self.auto_window() else {
             return;
