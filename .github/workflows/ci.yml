@@ -124,6 +124,7 @@ jobs:
             meson rust rust-cargo clippy rustfmt clang gcc python3 python3-module-yaml \
             blueprint-compiler gettext gettext-tools desktop-file-utils appstream pkg-config git xz ca-certificates \
             libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
+            libsqlite3-devel libwebkitgtk6.0-devel \
             gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
             libtdlib-devel libtlottie-devel \
             xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu
@@ -241,6 +242,7 @@ jobs:
             meson rust rust-cargo clippy rustfmt clang gcc python3 python3-module-yaml \
             blueprint-compiler gettext gettext-tools desktop-file-utils appstream pkg-config git xz ca-certificates \
             libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
+            libsqlite3-devel libwebkitgtk6.0-devel \
             gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
             xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu gcc-c++ make cmake gperf libssl-devel zlib-devel
       - uses: actions/checkout@v7
@@ -329,6 +331,7 @@ jobs:
             meson rust rust-cargo clippy rustfmt clang gcc libasan8 libasan-devel-static python3 python3-module-yaml \
             blueprint-compiler gettext gettext-tools desktop-file-utils pkg-config git xz ca-certificates \
             libgtk4-devel libadwaita-devel libshumate-devel libvpx-devel libEGL-devel \
+            libsqlite3-devel libwebkitgtk6.0-devel \
             gstreamer1.0-devel gst-plugins1.0-devel gst-plugins-base1.0 gst-libav gst-plugins-good1.0 \
             libtdlib-devel libtlottie-devel \
             xorg-xvfb xvfb-run dbus-tools-gui fonts-ttf-dejavu
